@@ -1,4 +1,4 @@
-const CACHE = 'folio-v6-35-real-seiko-logos-bubbles';
+const CACHE = 'folio-v6-36-calibre-explorer';
 const ASSETS = [
   './',
   './index.html',
@@ -6,6 +6,8 @@ const ASSETS = [
   './db.js',
   './cloud.js',
   './app.js',
+  './seiko-calibres.js?v=1',
+  './calibre-explorer.js?v=1',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png'
