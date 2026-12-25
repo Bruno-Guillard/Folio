@@ -16,6 +16,7 @@
 
   const state = {
     folders: [],
+    folderSortPrefs:new Map(),
     watches: [],
     view: { type: 'home', id: null },
     objectUrls: new Set(),
@@ -1970,18 +1971,68 @@
     state.miscExpensesPendingSync = !!settings?.pendingSync;
   }
 
-  function folderWatches(folderId) {
-    return state.watches
-      .filter(w => w.folderId === folderId)
-      .sort((a, b) => {
-        const ao = Number(a.order);
-        const bo = Number(b.order);
-        const ah = Number.isFinite(ao);
-        const bh = Number.isFinite(bo);
-        if (ah && bh && ao !== bo) return ao - bo;
-        if (ah !== bh) return ah ? -1 : 1;
-        return (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0);
-      });
+  // Preferences affect presentation only; the manually saved sort_order stays intact.
+  const FOLDER_SORT_MODES=['manual','name','buyPrice','askingPrice','sellPrice','createdAt'];
+  const naturalNameOrder=new Intl.Collator('fr',{numeric:true,sensitivity:'base'});
+  const folderSortKey=id=>'folio-folder-sort-v1:'+id;
+  function normalizeFolderSort(value) {
+    const mode=FOLDER_SORT_MODES.includes(value?.mode)?value.mode:'manual';
+    const direction=value?.direction==='desc'?'desc':value?.direction==='asc'?'asc':mode==='createdAt'?'desc':'asc';
+    return {mode,direction};
+  }
+  function getFolderSort(id) {
+    if(!state.folderSortPrefs.has(id)){
+      let value;
+      try{value=JSON.parse(localStorage.getItem(folderSortKey(id))||'null');}catch(_){}
+      state.folderSortPrefs.set(id,normalizeFolderSort(value));
+    }
+    return state.folderSortPrefs.get(id);
+  }
+  function setFolderSort(id,value) {
+    const next=normalizeFolderSort(value);
+    state.folderSortPrefs.set(id,next);
+    try{localStorage.setItem(folderSortKey(id),JSON.stringify(next));}catch(_){}
+    return next;
+  }
+  function manualWatchOrder(a,b) {
+    const ao=num(a.order),bo=num(b.order);
+    const ah=ao!==null&&Number.isFinite(ao),bh=bo!==null&&Number.isFinite(bo);
+    if(ah&&bh&&ao!==bo)return ao-bo;
+    if(ah!==bh)return ah?-1:1;
+    return (Number(b.createdAt)||0)-(Number(a.createdAt)||0) || String(a.id).localeCompare(String(b.id));
+  }
+  function folderWatches(folderId,sort=getFolderSort(folderId)) {
+    const {mode,direction}=normalizeFolderSort(sort),mult=direction==='desc'?-1:1;
+    const value=w=>{
+      if(mode==='name')return String(w.name||'').trim()||null;
+      const n=num(w[mode]);
+      return n!==null&&Number.isFinite(n)?n:null;
+    };
+    return state.watches.filter(w=>w.folderId===folderId).sort((a,b)=>{
+      if(mode==='manual')return manualWatchOrder(a,b);
+      const av=value(a),bv=value(b);
+      // Unknown prices/names/dates remain at the end in both directions.
+      if(av===null||bv===null)return av===bv?manualWatchOrder(a,b):av===null?1:-1;
+      const diff=mode==='name'?naturalNameOrder.compare(av,bv):av-bv;
+      return diff*mult || manualWatchOrder(a,b);
+    });
+  }
+  function folderSortHtml(folder) {
+    const sort=getFolderSort(folder.id),repair=isRepairFolder(folder);
+    const choices=[['manual','Ordre manuel'],['name','Nom / numéro'],['buyPrice',repair?'Coût':'Prix d’achat'],...(!repair?[['askingPrice','Prix demandé']]:[]),['sellPrice',repair?'Prix réparation':'Prix de vente'],['createdAt','Date de création']];
+    const labels=sort.mode==='createdAt'?{asc:'Anciennes d’abord',desc:'Récentes d’abord'}:{asc:'Croissant',desc:'Décroissant'};
+    const direction=sort.mode!=='manual'?`<button type="button" class="folder-sort-direction" data-sort-direction aria-label="Ordre : ${labels[sort.direction]}. Inverser le tri"><span aria-hidden="true">${sort.direction==='asc'?'↑':'↓'}</span> ${labels[sort.direction]}</button>`:'';
+    return `<div class="folder-sort"><label for="folderSortMode">Classer par</label><select id="folderSortMode" aria-label="Classer par">${choices.map(([k,label])=>`<option value="${k}" ${k===sort.mode?'selected':''}>${esc(label)}</option>`).join('')}</select>${direction}</div>`;
+  }
+  function bindFolderSort(folderId) {
+    document.getElementById('folderSortMode')?.addEventListener('change',e=>{
+      const mode=e.target.value;
+      setFolderSort(folderId,{mode,direction:mode==='createdAt'?'desc':'asc'});render();
+    });
+    document.querySelector('[data-sort-direction]')?.addEventListener('click',()=>{
+      const sort=getFolderSort(folderId);
+      setFolderSort(folderId,{mode:sort.mode,direction:sort.direction==='asc'?'desc':'asc'});render();
+    });
   }
 
   function topOrderForFolder(folderId, excludeId = null) {
@@ -3518,7 +3569,9 @@
   function renderFolder(folderId) {
     const folder = state.folders.find(f => f.id === folderId);
     if (!folder) return setView('home');
-    const watches = folderWatches(folderId);
+    const sort=getFolderSort(folderId);
+    const watches = folderWatches(folderId,sort);
+    const manual=sort.mode==='manual';
     const repair = isRepairFolder(folder);
     els.subtitle.textContent = folder.name;
     els.fab.setAttribute('aria-label', repair ? 'Ajouter une réparation' : 'Ajouter un objet');
@@ -3527,24 +3580,26 @@
       ? summaryHtml(t, folder.name, { buy:'Coût', sell:'Réparations', profit:'Bénéfice' })
       : summaryHtml(t, folder.name);
     html += `<div class="section-head"><div class="section-title">${watches.length} ${repair ? `réparation${watches.length > 1 ? 's' : ''}` : `objet${watches.length > 1 ? 's' : ''}`}</div><button class="text-btn" data-action="folder-menu">Gérer</button></div>`;
+    html += folderSortHtml(folder);
     if (!watches.length) {
       html += repair
         ? `<div class="empty"><span class="big">🔧</span>Aucune réparation pour le moment.<br>Appuie sur ＋ pour en ajouter une.</div>`
         : `<div class="empty"><span class="big">⌚</span>Aucun objet dans ce dossier.<br>Appuie sur ＋ pour en ajouter un.</div>`;
     } else {
-      html += `<div class="watch-order-hint">Glisse ${repair ? 'une ligne' : 'un objet'} pour changer sa place. Sur téléphone : appui prolongé puis déplace-${repair ? 'la' : 'le'}.</div>`;
-      html += `<div class="watch-grid ${repair ? 'repair-list' : ''}" data-watch-grid>${watches.map(w => repair ? repairCardHtml(w) : watchCardHtml(w)).join('')}</div>`;
+      if(manual)html += `<div class="watch-order-hint">Glisse ${repair ? 'une ligne' : 'un objet'} pour changer sa place. Sur téléphone : appui prolongé puis déplace-${repair ? 'la' : 'le'}.</div>`;
+      html += `<div class="watch-grid ${repair ? 'repair-list' : ''} ${manual?'':'is-auto-sort'}" data-watch-grid>${watches.map(w => repair ? repairCardHtml(w,manual) : watchCardHtml(w,manual)).join('')}</div>`;
     }
     els.main.innerHTML = html;
     bindCommon();
-    bindWatchSorting(folderId);
+    bindFolderSort(folderId);
+    if(manual)bindWatchSorting(folderId);
   }
 
-  function repairCardHtml(w) {
+  function repairCardHtml(w,manual=true) {
     const p = watchProfit(w);
     return `
-      <div class="watch-card repair-row" data-watch-id="${w.id}" draggable="true" role="button" tabindex="0" aria-label="Ouvrir ${esc(w.name || 'Sans nom')}">
-        <div class="watch-drag-handle" aria-hidden="true">≡</div>
+      <div class="watch-card repair-row" data-watch-id="${w.id}" draggable="${manual?'true':'false'}" role="button" tabindex="0" aria-label="Ouvrir ${esc(w.name || 'Sans nom')}">
+        ${manual?'<div class="watch-drag-handle" aria-hidden="true">≡</div>':''}
         <div class="repair-row-name">${esc(w.name || 'Sans nom')}</div>
         <div class="repair-row-money">
           <div><span>Coût</span><strong>${euro(num(w.buyPrice) || 0)}</strong></div>
@@ -3554,13 +3609,13 @@
       </div>`;
   }
 
-  function watchCardHtml(w) {
+  function watchCardHtml(w,manual=true) {
     const p = watchProfit(w);
     const first = orderedWatchPhotos(w)[0];
-    const photo = first?.blob ? `<img class="watch-photo" src="${blobUrl(first.blob)}" alt="${esc(w.name)}"${focusAttrs(first.focus)}>` : `<div class="photo-placeholder">⌚</div>`;
+    const photo = first?.blob ? `<img class="watch-photo" draggable="false" src="${blobUrl(first.blob)}" alt="${esc(w.name)}"${focusAttrs(first.focus)}>` : `<div class="photo-placeholder">⌚</div>`;
     return `
-      <div class="watch-card" data-watch-id="${w.id}" draggable="true" role="button" tabindex="0" aria-label="Ouvrir ${esc(w.name || 'Sans nom')}">
-        <div class="watch-drag-handle" aria-hidden="true">≡</div>
+      <div class="watch-card" data-watch-id="${w.id}" draggable="${manual?'true':'false'}" role="button" tabindex="0" aria-label="Ouvrir ${esc(w.name || 'Sans nom')}">
+        ${manual?'<div class="watch-drag-handle" aria-hidden="true">≡</div>':''}
         ${photo}
         <div class="watch-body">
           <div class="watch-name">${esc(w.name || 'Sans nom')}</div>
@@ -3575,32 +3630,32 @@
   }
 
   async function persistWatchOrder(folderId, orderedIds) {
+    if(getFolderSort(folderId).mode!=='manual')return false;
+    if(state.syncBusy || state.workshopSaving){toast('Synchronisation en cours. Réessaie dans quelques instants.');return false;}
     const now = Date.now();
     const byId = new Map(state.watches.filter(w => w.folderId === folderId).map(w => [w.id, w]));
     const changed = [];
     for (let i = 0; i < orderedIds.length; i++) {
       const w = byId.get(orderedIds[i]);
-      if (!w) continue;
-      const next = { ...w, order: i, updatedAt: now + i, pendingSync: 'meta' };
+      if (!w || w.order===i) continue;
+      const next = { ...w, order: i, updatedAt: now + i, pendingSync: w.pendingSync==='full'||w.pendingSync===true?'full':'meta' };
       await WatchDB.put('watches', next);
       changed.push(next);
     }
     await loadData();
-    if (FolioCloud.isSignedIn()) {
-      for (const w of changed) await syncItemRecord(w, { full:false, quiet:true });
-      await loadData();
-    }
+    if (FolioCloud.isSignedIn() && changed.length) syncNow({silent:true});
+    return true;
   }
 
   async function moveWatchInFolder(folderId, fromId, toId) {
-    if (!fromId || !toId || fromId === toId) return;
-    const ids = folderWatches(folderId).map(w => w.id);
+    if (!fromId || !toId || fromId === toId || getFolderSort(folderId).mode!=='manual') return false;
+    const ids = folderWatches(folderId,{mode:'manual',direction:'asc'}).map(w => w.id);
     const from = ids.indexOf(fromId);
     const to = ids.indexOf(toId);
-    if (from < 0 || to < 0) return;
+    if (from < 0 || to < 0) return false;
     const [moved] = ids.splice(from, 1);
     ids.splice(to, 0, moved);
-    await persistWatchOrder(folderId, ids);
+    return await persistWatchOrder(folderId, ids);
   }
 
   function bindWatchSorting(folderId) {
@@ -3630,9 +3685,9 @@
         const fromId = draggedId || e.dataTransfer?.getData('text/plain');
         const toId = card.dataset.watchId;
         state.suppressWatchClickUntil = Date.now() + 700;
-        await moveWatchInFolder(folderId, fromId, toId);
-        renderFolder(folderId);
-        toast('Ordre enregistré');
+        const saved=await moveWatchInFolder(folderId, fromId, toId);
+        if(state.view.type==='folder'&&state.view.id===folderId)render();
+        if(saved)toast('Ordre enregistré');
       });
       card.addEventListener('dragend', () => {
         draggedId = null;
@@ -3691,9 +3746,9 @@
         stopSort();
         if (changed) {
           state.suppressWatchClickUntil = Date.now() + 800;
-          await persistWatchOrder(folderId, ids);
-          renderFolder(folderId);
-          toast('Ordre enregistré');
+          const saved=await persistWatchOrder(folderId, ids);
+          if(state.view.type==='folder'&&state.view.id===folderId)render();
+          if(saved)toast('Ordre enregistré');
         }
       }));
     });

@@ -1763,3 +1763,14 @@ button { -webkit-tap-highlight-color: transparent; }
 @media(max-width:540px){.photo-focus-dialog{padding:14px}.focus-editor-layout{grid-template-columns:minmax(0,1fr) 100px;gap:8px}.focus-source{max-height:45vh}.focus-original-wrap{padding:4px}.focus-editor-head h2{font-size:19px}}
 
 .preview-photo-frame { position:relative; }
+
+/* Per-folder display ordering. */
+.folder-sort {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 2px 12px;}
+.folder-sort label {color:var(--muted);font-size:12px;font-weight:650;}
+.folder-sort select,.folder-sort-direction {min-height:36px;border:1px solid var(--line);border-radius:11px;padding:7px 10px;background:var(--surface);color:var(--text);font-size:12px;font-weight:650;cursor:pointer;max-width:100%;}
+.folder-sort select {flex:0 1 auto;min-width:120px;}
+.folder-sort-direction {display:inline-flex;align-items:center;gap:5px;}
+.folder-sort-direction span {font-size:16px;line-height:1;}
+.folder-sort select:focus-visible,.folder-sort-direction:focus-visible {outline:2px solid var(--accent);outline-offset:2px;}
+.watch-grid.is-auto-sort .watch-photo {-webkit-user-drag:none;}
+@media(max-width:390px){.folder-sort{gap:5px}.folder-sort select,.folder-sort-direction{padding:7px 8px;font-size:11px;min-width:0}.folder-sort label{font-size:11px}}
