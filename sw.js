@@ -1,8 +1,9 @@
-const CACHE = 'folio-v6-50-folder-appearance';
+const CACHE = 'folio-v6-51-snow-dial';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=6.50',
+  './styles.css?v=6.51',
+  './assets/snow-relief.webp',
   './db.js?v=6.47',
   './cloud.js?v=6.50',
   './app.js?v=6.50',

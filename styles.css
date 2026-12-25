@@ -2385,3 +2385,11 @@ input[type=checkbox],input[type=radio] {accent-color:var(--accent)}
 @media(min-width:650px) and (max-width:760px) {
   .main:has(.home-summary){--folder-columns:minmax(125px,1.4fr) minmax(75px,1fr) minmax(75px,1fr) minmax(90px,1.13fr);--folder-gap:8px;--folder-toggle-width:43px}
 }
+
+/* Original fine snow-dial relief. Transparent monochrome highlights and shadows
+   sit over the chosen background; cards, controls and watch images stay solid. */
+body, .theme-preview {
+  background-image:url("./assets/snow-relief.webp");
+  background-repeat:repeat;
+  background-size:320px 320px;
+}
