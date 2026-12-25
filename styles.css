@@ -1692,3 +1692,43 @@ button { -webkit-tap-highlight-color: transparent; }
 }
 .seiko-calibers-wrap>.seiko-caliber-section{padding-top:14px}
 .seiko-movements-wrap>.brand-movements-section{padding:14px}
+
+
+/* Folio — carnet d'atelier */
+.atelier-badge { display:inline-flex; align-items:center; gap:6px; max-width:100%; font-size:11px; font-weight:700; line-height:1.35; color:var(--muted); }
+.atelier-dot { flex:none; width:9px; height:9px; border-radius:50%; background:#98958e; }
+.atelier-red { color:#a43c35; } .atelier-red .atelier-dot { background:#bc4740; }
+.atelier-amber { color:#92610d; } .atelier-amber .atelier-dot { background:#d79519; }
+.atelier-green { color:#1f7a46; } .atelier-green .atelier-dot { background:#238a50; }
+.watch-body > .atelier-badge { margin:6px 0 7px; }
+.detail-hero { position:relative; }
+.detail-photo-kind { position:absolute; left:12px; bottom:12px; background:rgba(20,20,20,.78); color:white; padding:6px 10px; border-radius:20px; font-size:12px; font-weight:650; }
+.atelier-section { background:var(--surface); border-radius:22px; padding:18px; margin:18px 0; box-shadow:var(--shadow); }
+.atelier-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-bottom:15px; }
+.atelier-heading h2 { font-size:18px; margin:0; }
+.atelier-heading .atelier-badge { font-size:12px; }
+.atelier-timeline { display:grid; gap:15px; }
+.atelier-phase { border-left:2px solid var(--line); padding-left:13px; }
+.atelier-phase h3 { margin:0 0 8px; font-size:14px; }
+.atelier-event { padding:10px 0 5px; }
+.atelier-event + .atelier-event { border-top:1px solid var(--line); margin-top:8px; }
+.atelier-event-meta,.atelier-empty { color:var(--muted); font-size:11px; line-height:1.4; }
+.atelier-event-state { font-size:12px; font-weight:700; margin-top:5px; }
+.atelier-notes { white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px; line-height:1.5; margin-top:6px; }
+.atelier-measures { display:grid; grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); gap:6px; margin-top:8px; }
+.atelier-measure { background:var(--surface-2); padding:9px; border-radius:10px; display:flex; flex-direction:column; gap:4px; min-width:0; }
+.atelier-measure span { font-size:11px; color:var(--muted); }
+.atelier-measure strong { font-size:13px; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.atelier-add { width:100%; margin-top:16px; }
+.atelier-details { border:1px solid var(--line); border-radius:12px; padding:10px; }
+.atelier-details summary { font-size:13px; font-weight:700; cursor:pointer; padding:4px 0; }
+.atelier-position { margin-top:10px; }
+.atelier-position > strong { display:block; font-size:12px; margin-bottom:6px; }
+.atelier-measure-fields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px; }
+.atelier-measure-fields .field { min-width:0; }
+.atelier-measure-fields .field input { min-width:0; width:100%; }
+.atelier-photo-buttons { display:flex; flex-wrap:wrap; gap:8px; }
+.atelier-photo-buttons label { display:inline-flex; cursor:pointer; justify-content:center; flex:1 1 124px; font-size:13px; }
+.atelier-drop-type { margin:8px 0; }
+.atelier-photo-kind { display:block; max-width:100%; width:100%; font-size:11px; margin-top:4px; border:1px solid var(--line); border-radius:6px; padding:3px 1px; background:var(--surface); }
+@media(max-width:450px){.atelier-section{padding:14px}.atelier-photo-buttons label{padding:10px 6px}.photo-preview-grid{grid-template-columns:repeat(3,minmax(0,1fr));}}
