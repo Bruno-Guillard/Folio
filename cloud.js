@@ -280,7 +280,15 @@ const FolioCloud = (() => {
     }
   }
 
-  async function replaceItemPhotos(itemId, blobs, kinds = []) {
+  const focusValue=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v)) ? .5 : Math.max(0,Math.min(1,Number(v)));
+  async function updatePhotoFocus(itemId,photoId,point) {
+    const userId=requireUserId();
+    const rows=await jsonRequest('/rest/v1/folio_photos?select=id&id=eq.'+encodeURIComponent(photoId)+'&item_id=eq.'+encodeURIComponent(itemId)+'&user_id=eq.'+encodeURIComponent(userId),{
+      method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({focus_x:focusValue(point?.x),focus_y:focusValue(point?.y)})
+    });
+    return Array.isArray(rows)&&rows.length===1;
+  }
+  async function replaceItemPhotos(itemId, blobs, kinds = [], focuses = []) {
     const oldRows = await getPhotoRowsForItem(itemId);
     const userId = requireUserId();
     const uploaded = [];
@@ -301,6 +309,7 @@ const FolioCloud = (() => {
         storage_path: path,
         sort_order: i,
         photo_kind: ['purchase','sale'].includes(kinds[i]) ? kinds[i] : 'unknown',
+        focus_x:focusValue(focuses[i]?.x),focus_y:focusValue(focuses[i]?.y),
         created_at: new Date().toISOString()
       });
     }
@@ -324,11 +333,12 @@ const FolioCloud = (() => {
       await jsonRequest(`/rest/v1/folio_photos?id=in.(${ids})`, { method: 'DELETE' });
     }
     await removeStoragePaths(oldRows.map(r => r.storage_path));
+    return rows;
   }
 
   async function saveItemWithPhotos(item) {
     await upsertItem(item);
-    await replaceItemPhotos(item.id, item.photos || [], item.photoKinds || []);
+    return await replaceItemPhotos(item.id, item.photos || [], item.photoKinds || [], item.photoFocuses || []);
   }
 
   async function deleteItem(itemId) {
@@ -407,6 +417,7 @@ const FolioCloud = (() => {
     upsertSettings,
     saveItemWithPhotos,
     replaceItemPhotos,
+    updatePhotoFocus,
     deleteItem,
     deleteFolder,
     fetchLibrary,
@@ -415,3 +426,4 @@ const FolioCloud = (() => {
     getPhotoRowsForItem
   };
 })();
+

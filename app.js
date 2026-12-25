@@ -22,6 +22,11 @@
     editingWatchId: null,
     draftPhotos: [],
     draftPhotoKinds: [],
+    draftPhotoFocuses: [],
+    draftPhotoIds: [],
+    draftFocusDirty: false,
+    draftFocusTouched: new Set(),
+    detailPhotoIndex: null,
     draftPhotosDirty: false,
     draftBaseUpdatedAt: null,
     workshopSaving: false,
@@ -98,11 +103,35 @@
     const [label, tone] = WORKSHOP_STATES[workshopStatus(w, folder)];
     return '<span class="atelier-badge atelier-' + tone + '"><span class="atelier-dot"></span>' + esc(label) + '</span>';
   }
+  const focusCoord = v => v===null || v===undefined || v==='' || !Number.isFinite(Number(v)) ? .5 : Math.max(0,Math.min(1,Number(v)));
+  function photoFocus(p) { return {x:focusCoord(p?.x),y:focusCoord(p?.y)}; }
+  function sameFocus(a,b) { const p=photoFocus(a),q=photoFocus(b);return Math.abs(p.x-q.x)<.00001 && Math.abs(p.y-q.y)<.00001; }
+  // Coordinates are normalized in the uncropped image. Clamp the crop to its edges.
+  function focusGeometry(w,h,targetRatio=1,point={}) {
+    const p=photoFocus(point);
+    if (!(w>0 && h>0 && targetRatio>0)) return {left:0,top:0,width:1,height:1,positionX:50,positionY:50};
+    const width=Math.min(1,h*targetRatio/w),height=Math.min(1,w/targetRatio/h);
+    const left=Math.max(0,Math.min(1-width,p.x-width/2)),top=Math.max(0,Math.min(1-height,p.y-height/2));
+    return {left,top,width,height,positionX:width<1?left/(1-width)*100:50,positionY:height<1?top/(1-height)*100:50};
+  }
+  function focusAttrs(p) { const f=photoFocus(p);return ' data-focus-x="'+f.x+'" data-focus-y="'+f.y+'"'; }
+  function setFocusAttrs(img,p) { if(!img)return;const f=photoFocus(p);img.dataset.focusX=f.x;img.dataset.focusY=f.y;applyImageFocus(img); }
+  function applyImageFocus(img) {
+    if (!img?.naturalWidth || !img.naturalHeight || !img.clientWidth || !img.clientHeight) return;
+    const g=focusGeometry(img.naturalWidth,img.naturalHeight,img.clientWidth/img.clientHeight,{x:img.dataset.focusX,y:img.dataset.focusY});
+    img.style.objectPosition=g.positionX+'% '+g.positionY+'%';
+  }
+  function bindFocusedImages(root) {
+    root?.querySelectorAll('img[data-focus-x]').forEach(img=>{
+      if(!img.dataset.focusBound){img.dataset.focusBound='1';img.addEventListener('load',()=>applyImageFocus(img));}
+      applyImageFocus(img);
+    });
+  }
   function orderedWatchPhotos(w, folder = state.folders.find(f => f.id === w?.folderId)) {
     const prefer = isWorkshopFolder(folder) ? 'purchase' : 'sale';
     const fallback = prefer === 'purchase' ? 'sale' : 'purchase';
     const score = kind => kind === prefer ? 0 : kind === fallback ? 1 : 2;
-    return (Array.isArray(w?.photos) ? w.photos : []).map((blob,index) => ({blob,index,kind:photoKind(w.photoKinds?.[index])}))
+    return (Array.isArray(w?.photos) ? w.photos : []).map((blob,index) => ({blob,index,kind:photoKind(w.photoKinds?.[index]),focus:photoFocus(w.photoFocuses?.[index]),photoId:w.photoIds?.[index]||null}))
       .sort((a,b) => score(a.kind)-score(b.kind) || a.index-b.index);
   }
 
@@ -1398,10 +1427,25 @@
     await WatchDB.put('folders', { ...current, pendingSync: false });
   }
 
-  async function clearItemPending(itemId) {
+  async function clearItemPending(itemId, photoRows=null) {
     const current = await WatchDB.get('watches', itemId);
     if (!current) return;
-    await WatchDB.put('watches', { ...current, pendingSync: false });
+    const photoState=Array.isArray(photoRows) ? {photoIds:photoRows.map(r=>r.id),photoFocusEdits:{}} : {};
+    await WatchDB.put('watches', { ...current,...photoState, pendingSync: false });
+  }
+  async function pushPhotoFocusEdits(w) {
+    const edits=Object.entries(w.photoFocusEdits || {});
+    if(!edits.length)return;
+    for(const [id,p] of edits){
+      const updated=await FolioCloud.updatePhotoFocus(w.id,id,photoFocus(p));
+      const current=await WatchDB.get('watches',w.id);
+      if(!current)return;
+      if(sameFocus(current.photoFocusEdits?.[id],p)){
+        const remaining={...current.photoFocusEdits};delete remaining[id];
+        await WatchDB.put('watches',{...current,photoFocusEdits:remaining});
+      }
+      if(!updated)toast('Photo modifiée sur un autre appareil : actualise puis recentre-la de nouveau.');
+    }
   }
 
   async function saveLocalSettings({ miscExpenses = state.miscExpenses, updatedAt = Date.now(), pendingSync = true } = {}) {
@@ -1466,9 +1510,10 @@
         await FolioCloud.upsertFolder(folder);
         await clearFolderPending(folder.id);
       }
-      if (full) await FolioCloud.saveItemWithPhotos(item);
+      let rows=null;
+      if (full) rows=await FolioCloud.saveItemWithPhotos(item);
       else await FolioCloud.upsertItem(item);
-      await clearItemPending(item.id);
+      await clearItemPending(item.id,rows);
       setSyncStatus('synced');
       return true;
     } catch (err) {
@@ -1536,10 +1581,12 @@
     }
     const watches = await WatchDB.getAll('watches');
     for (const w of watches.filter(x => x.pendingSync)) {
+      let rows=null;
       if (w.pendingSync === 'meta') await FolioCloud.upsertItem(w);
-      else await FolioCloud.saveItemWithPhotos(w);
-      await clearItemPending(w.id);
+      else rows=await FolioCloud.saveItemWithPhotos(w);
+      await clearItemPending(w.id,rows);
     }
+    for (const w of await WatchDB.getAll('watches')) await pushPhotoFocusEdits(w);
     // Les événements sont append-only ; un identifiant stable rend les retries idempotents.
     for (const w of watches) {
       const pending = workshopEvents(w).filter(e => e.pending);
@@ -1591,7 +1638,11 @@
       const updatedAt = remoteTime(row.updated_at);
       let photos = null;
       let kinds = rows.map(r => photoKind(r.photo_kind));
-      if (old && !old.pendingSync && Math.abs((Number(old.updatedAt) || 0) - updatedAt) < 1000 && (old.photos || []).length === rows.length) {
+      let ids=rows.map(r=>r.id || null);
+      const edits=old?.photoFocusEdits || {};
+      let focuses=rows.map(r=>photoFocus(edits[r.id] || {x:r.focus_x,y:r.focus_y}));
+      const sameIds=rows.length>0 && ids.every((id,i)=>id && id===old?.photoIds?.[i]);
+      if (old && !old.pendingSync && (sameIds || (Math.abs((Number(old.updatedAt) || 0) - updatedAt) < 1000 && !old.photoIds?.some(Boolean))) && (old.photos || []).length === rows.length) {
         photos = old.photos || [];
       } else {
         try {
@@ -1600,6 +1651,8 @@
           console.warn('Folio: certaines photos n’ont pas pu être téléchargées', err);
           photos = old?.photos || [];
           kinds = (old?.photoKinds || []).map(photoKind);
+          ids=(old?.photoIds || []).slice();
+          focuses=(old?.photos || []).map((_,i)=>photoFocus(old?.photoFocuses?.[i]));
         }
       }
       const events = new Map((eventsByItem.get(row.id) || []).map(e => [e.id,e]));
@@ -1618,6 +1671,9 @@
         order: Number(row.sort_order) || 0,
         photos,
         photoKinds: kinds,
+        photoIds:ids,
+        photoFocuses:focuses,
+        photoFocusEdits:edits,
         workshopEvents: [...events.values()],
         createdAt: remoteTime(row.created_at),
         updatedAt,
@@ -1938,6 +1994,7 @@
 
   function setView(type, id=null) {
     closeSheet();
+    if(type!=='watch' || state.view.type!=='watch' || state.view.id!==id) state.detailPhotoIndex=null;
     state.view = { type, id };
     render();
     window.scrollTo({ top: 0, behavior: 'instant' });
@@ -3499,8 +3556,8 @@
 
   function watchCardHtml(w) {
     const p = watchProfit(w);
-    const first = orderedWatchPhotos(w)[0]?.blob || null;
-    const photo = first ? `<img class="watch-photo" src="${blobUrl(first)}" alt="${esc(w.name)}">` : `<div class="photo-placeholder">⌚</div>`;
+    const first = orderedWatchPhotos(w)[0];
+    const photo = first?.blob ? `<img class="watch-photo" src="${blobUrl(first.blob)}" alt="${esc(w.name)}"${focusAttrs(first.focus)}>` : `<div class="photo-placeholder">⌚</div>`;
     return `
       <div class="watch-card" data-watch-id="${w.id}" draggable="true" role="button" tabindex="0" aria-label="Ouvrir ${esc(w.name || 'Sans nom')}">
         <div class="watch-drag-handle" aria-hidden="true">≡</div>
@@ -3698,12 +3755,13 @@
     } else {
       html += `<div class="study-list">`;
       watches.forEach((w, i) => {
-        const first = blobUrl(orderedWatchPhotos(w)[0]?.blob);
+        const cover = orderedWatchPhotos(w)[0];
+        const first = blobUrl(cover?.blob);
         const done = studyHasContent(w.study);
         html += `
           <button class="study-card" data-study-id="${w.id}">
             <div class="study-card-index">${String(i+1).padStart(2,'0')}</div>
-            <div class="study-card-photo">${first ? `<img src="${first}" alt="${esc(w.name)}">` : '<span>⌚</span>'}</div>
+            <div class="study-card-photo">${first ? `<img src="${first}" alt="${esc(w.name)}"${focusAttrs(cover?.focus)}>` : '<span>⌚</span>'}</div>
             <div class="study-card-copy">
               <strong>${esc(w.name || 'Sans nom')}</strong>
               <span>${done ? 'Étude renseignée' : 'Étude à compléter'}</span>
@@ -3744,14 +3802,14 @@
     if (!studyHasContent(w.study) || !studyCategory(w)) return setView('studies');
     els.subtitle.textContent = 'Étude';
     els.fab.classList.add('hidden');
-    const photos = orderedWatchPhotos(w).map(p=>p.blob);
-    const urls = photos.map(blobUrl).filter(Boolean);
+    const photos = orderedWatchPhotos(w);
+    const urls = photos.map(p=>blobUrl(p.blob)).filter(Boolean);
     const st = (w.study && typeof w.study === 'object') ? w.study : {};
     const done = studyHasContent(st);
     let html = `<article class="watch-study-detail">`;
     if (urls.length) {
-      html += `<div class="study-photo-stage"><img id="studyHeroPhoto" src="${urls[0]}" alt="${esc(w.name)}"></div>`;
-      if (urls.length > 1) html += `<div class="study-photo-strip">${urls.map((u,i)=>`<img class="study-thumb ${i===0?'active':''}" data-study-photo-index="${i}" src="${u}" alt="Photo ${i+1}">`).join('')}</div>`;
+      html += `<div class="study-photo-stage"><img id="studyHeroPhoto" src="${urls[0]}" alt="${esc(w.name)}"${focusAttrs(photos[0].focus)}></div>`;
+      if (urls.length > 1) html += `<div class="study-photo-strip">${urls.map((u,i)=>`<img class="study-thumb ${i===0?'active':''}" data-study-photo-index="${i}" src="${u}" alt="Photo ${i+1}"${focusAttrs(photos[i].focus)}>`).join('')}</div>`;
     } else {
       html += `<div class="study-photo-stage study-photo-empty">⌚</div>`;
     }
@@ -3800,7 +3858,7 @@
     bindCommon();
     setTimeout(() => {
       document.querySelectorAll('.study-thumb').forEach((el,i)=>el.addEventListener('click',()=>{
-        const hero=document.getElementById('studyHeroPhoto'); if(hero) hero.src=urls[i];
+        const hero=document.getElementById('studyHeroPhoto'); if(hero){hero.src=urls[i];setFocusAttrs(hero,photos[i].focus);}
         document.querySelectorAll('.study-thumb').forEach(x=>x.classList.remove('active')); el.classList.add('active');
       }));
     },0);
@@ -3983,6 +4041,82 @@
     });
   }
 
+  function openPhotoFocusEditor(blob, initial, onSave) {
+    if (!(blob instanceof Blob) || document.querySelector('.photo-focus-dialog')) return;
+    let point=photoFocus(initial), dragging=null;
+    const url=URL.createObjectURL(blob);
+    const dialog=document.createElement('dialog');
+    dialog.className='photo-focus-dialog';
+    dialog.setAttribute('aria-label','Recentrer la photo');
+    dialog.innerHTML=`<div class="focus-editor-head"><div><h2>Recentrer la photo</h2><p>Déplace le point sur le détail que tu veux mettre au centre de la vignette.</p></div><button type="button" class="focus-close" aria-label="Annuler">×</button></div>
+      <div class="focus-editor-layout">
+        <div class="focus-original-wrap"><div class="focus-original" tabindex="0" role="group" aria-label="Point de centrage. Déplace-le avec les flèches.">
+          <img class="focus-source" src="${url}" alt="Photo originale" draggable="false"><div class="focus-crop-guide" aria-hidden="true"></div><div class="focus-point" aria-hidden="true"><span></span></div>
+        </div></div>
+        <div class="focus-result"><span>Aperçu dans le menu</span><div class="focus-result-square"><img src="${url}" alt="Aperçu du recadrage" draggable="false"></div></div>
+      </div>
+      <div class="focus-editor-actions"><button type="button" class="btn secondary" data-focus-reset>Réinitialiser</button><button type="button" class="btn primary" data-focus-save>Appliquer</button></div>`;
+    document.body.appendChild(dialog);
+    const q=s=>dialog.querySelector(s);
+    const stage=q('.focus-original'),image=q('.focus-source'),guide=q('.focus-crop-guide'),dot=q('.focus-point'),preview=q('.focus-result-square img'),apply=q('[data-focus-save]');
+    function update(){
+      if(!image.naturalWidth || !image.naturalHeight)return;
+      const g=focusGeometry(image.naturalWidth,image.naturalHeight,1,point);
+      guide.style.left=g.left*100+'%';guide.style.top=g.top*100+'%';guide.style.width=g.width*100+'%';guide.style.height=g.height*100+'%';
+      dot.style.left=point.x*100+'%';dot.style.top=point.y*100+'%';
+      preview.style.objectPosition=g.positionX+'% '+g.positionY+'%';
+      apply.disabled=false;
+    }
+    function fromPointer(e){
+      const r=image.getBoundingClientRect();if(!r.width||!r.height)return;
+      point=photoFocus({x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height});update();
+    }
+    apply.disabled=true;
+    image.addEventListener('load',update);
+    image.addEventListener('error',()=>{q('.focus-original-wrap').textContent='Cette image ne peut pas être affichée.';apply.disabled=true;});
+    stage.addEventListener('pointerdown',e=>{if(e.button!==0 && e.pointerType==='mouse')return;e.preventDefault();dragging=e.pointerId;stage.setPointerCapture(e.pointerId);fromPointer(e);});
+    stage.addEventListener('pointermove',e=>{if(dragging===e.pointerId)fromPointer(e);});
+    const stop=e=>{if(dragging===e.pointerId)dragging=null;};
+    stage.addEventListener('pointerup',stop);stage.addEventListener('pointercancel',stop);stage.addEventListener('lostpointercapture',stop);
+    stage.addEventListener('keydown',e=>{const delta={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];if(!delta)return;e.preventDefault();const step=e.shiftKey ? .05 : .01;point=photoFocus({x:point.x+delta[0]*step,y:point.y+delta[1]*step});update();});
+    q('.focus-close').addEventListener('click',()=>dialog.close());
+    q('[data-focus-reset]').addEventListener('click',()=>{point=photoFocus();update();});
+    apply.addEventListener('click',async()=>{apply.disabled=true;try{const result=await onSave(photoFocus(point));if(result!==false)dialog.close();else apply.disabled=false;}catch(err){console.error(err);alert('Impossible d’enregistrer le centrage.');apply.disabled=false;}});
+    dialog.addEventListener('close',()=>{URL.revokeObjectURL(url);dialog.remove();},{once:true});
+    dialog.showModal();update();
+  }
+
+  function showDetailPhotoFocus(watchId) {
+    const w=state.watches.find(x=>x.id===watchId);
+    if(!w)return;
+    const photos=orderedWatchPhotos(w);
+    const selected=photos.find(p=>p.index===state.detailPhotoIndex)||photos[0];
+    if(!selected)return;
+    openPhotoFocusEditor(selected.blob,selected.focus,async point=>{
+      if(state.syncBusy || state.workshopSaving){alert('Synchronisation en cours. Réessaie dans quelques instants.');return false;}
+      state.workshopSaving=true;
+      try{
+        const current=await WatchDB.get('watches',watchId);
+        if(!current){alert('La fiche n’est plus disponible.');return false;}
+        const index=selected.photoId ? (current.photoIds || []).indexOf(selected.photoId) : current.updatedAt===w.updatedAt ? selected.index : -1;
+        if(index<0 || !current.photos?.[index]){alert('Cette photo a changé. Ferme l’éditeur et ouvre de nouveau la fiche.');return false;}
+        if(sameFocus(current.photoFocuses?.[index],point))return true;
+        const id=current.photoIds?.[index], full=current.pendingSync==='full'||current.pendingSync===true;
+        if(!id && !full && FolioCloud.isSignedIn()){alert('Synchronise Folio avant d’ajuster cette photo.');return false;}
+        const focuses=current.photos.map((_,i)=>photoFocus(current.photoFocuses?.[i]));
+        focuses[index]=photoFocus(point);
+        const edits={...(current.photoFocusEdits || {})};
+        if(id && !full)edits[id]=point;
+        const next={...current,photoFocuses:focuses,photoFocusEdits:edits,pendingSync:!id && !full ? 'full' : current.pendingSync};
+        await WatchDB.put('watches',next);
+        state.detailPhotoIndex=index;
+        await loadData();render();toast('Centrage enregistré');
+      }finally{state.workshopSaving=false;}
+      if(FolioCloud.isSignedIn())syncNow({silent:true});
+      return true;
+    });
+  }
+
   function renderWatch(watchId) {
     const w = state.watches.find(x => x.id === watchId);
     if (!w) return setView('home');
@@ -3996,10 +4130,11 @@
     if (!repair) {
       const photos = orderedWatchPhotos(w, folder);
       const urls = photos.map(p=>blobUrl(p.blob));
+      const active=Math.max(0,photos.findIndex(p=>p.index===state.detailPhotoIndex));
       if (urls.length) {
-        html += `<div class="detail-hero"><img id="heroPhoto" src="${urls[0]}" alt="${esc(w.name)}"><span class="detail-photo-kind" id="heroPhotoKind">${photoKindLabel(photos[0].kind)}</span></div>`;
+        html += `<div class="detail-hero"><img id="heroPhoto" src="${urls[active]}" alt="${esc(w.name)}"${focusAttrs(photos[active].focus)}><span class="detail-photo-kind" id="heroPhotoKind">${photoKindLabel(photos[active].kind)}</span><button type="button" class="photo-focus-quick" data-action="focus-photo" aria-label="Recentrer cette photo"><span aria-hidden="true">⌖</span> Recentrer</button></div>`;
         if (urls.length > 1) {
-          html += `<div class="photo-strip">${urls.map((u,i)=>`<img class="thumb ${i===0?'active':''}" data-photo-index="${i}" src="${u}" alt="Photo ${i+1} · ${photoKindLabel(photos[i].kind)}" title="${photoKindLabel(photos[i].kind)}">`).join('')}</div>`;
+          html += `<div class="photo-strip">${urls.map((u,i)=>`<img class="thumb ${i===active?'active':''}" data-photo-index="${i}" src="${u}" alt="Photo ${i+1} · ${photoKindLabel(photos[i].kind)}" title="${photoKindLabel(photos[i].kind)}"${focusAttrs(photos[i].focus)}>`).join('')}</div>`;
         }
       } else {
         html += `<div class="detail-hero"><div class="photo-placeholder">⌚</div></div>`;
@@ -4021,7 +4156,8 @@
         document.querySelectorAll('.thumb').forEach((el, i) => {
           el.addEventListener('click', () => {
             const hero = document.getElementById('heroPhoto');
-            if (hero) hero.src = urls[i];
+            if (hero) {hero.src=urls[i];setFocusAttrs(hero,photos[i].focus);}
+            state.detailPhotoIndex=photos[i].index;
             const badge = document.getElementById('heroPhotoKind');
             if (badge) badge.textContent = photoKindLabel(photos[i].kind);
             document.querySelectorAll('.thumb').forEach(x => x.classList.remove('active'));
@@ -4067,6 +4203,8 @@
   }
 
   function bindCommon() {
+    bindFocusedImages(els.main);
+    document.querySelectorAll('[data-action="focus-photo"]').forEach(el=>el.addEventListener('click',()=>showDetailPhotoFocus(state.view.id)));
     document.querySelectorAll('[data-folder-id]').forEach(el => el.addEventListener('click', () => setView('folder', el.dataset.folderId)));
     document.querySelectorAll('[data-folder-total-toggle]').forEach(el => el.addEventListener('change', async e => {
       e.stopPropagation();
@@ -4304,6 +4442,10 @@
     state.editingWatchId = w?.id || null;
     state.draftPhotos = w?.photos ? [...w.photos] : [];
     state.draftPhotoKinds = state.draftPhotos.map((_,i)=>photoKind(w?.photoKinds?.[i]));
+    state.draftPhotoFocuses=state.draftPhotos.map((_,i)=>photoFocus(w?.photoFocuses?.[i]));
+    state.draftPhotoIds=state.draftPhotos.map((_,i)=>w?.photoIds?.[i] || null);
+    state.draftFocusDirty=false;
+    state.draftFocusTouched=new Set();
     state.draftPhotosDirty = false;
     state.draftBaseUpdatedAt = w?.updatedAt ?? null;
     const folderId = w?.folderId || (state.view.type === 'folder' ? state.view.id : (stageFolder('repair') || state.folders[0]).id);
@@ -4345,6 +4487,8 @@
       if (!images.length) return;
       state.draftPhotos.push(...images);
       state.draftPhotoKinds.push(...images.map(()=>photoKind(kind)));
+      state.draftPhotoFocuses.push(...images.map(()=>photoFocus()));
+      state.draftPhotoIds.push(...images.map(()=>null));
       state.draftPhotosDirty = true;
       renderPhotoPreview();
     };
@@ -4384,8 +4528,12 @@
     if (from < 0 || to < 0 || from >= state.draftPhotos.length || to >= state.draftPhotos.length) return;
     const [photo] = state.draftPhotos.splice(from, 1);
     const [kind] = state.draftPhotoKinds.splice(from,1);
+    const [focus]=state.draftPhotoFocuses.splice(from,1);
+    const [photoId]=state.draftPhotoIds.splice(from,1);
     state.draftPhotos.splice(to, 0, photo);
     state.draftPhotoKinds.splice(to,0,kind || 'unknown');
+    state.draftPhotoFocuses.splice(to,0,photoFocus(focus));
+    state.draftPhotoIds.splice(to,0,photoId || null);
     state.draftPhotosDirty = true;
   }
 
@@ -4398,21 +4546,26 @@
     const lead = orderedWatchPhotos({photos:state.draftPhotos,photoKinds:state.draftPhotoKinds},folder)[0]?.index;
     root.innerHTML = state.draftPhotos.map((blob,i) => {
       const url = URL.createObjectURL(blob);
-      return `<div class="preview-item" draggable="true" data-photo-item="${i}" aria-label="Photo ${i+1}${i===0?', principale':''}">
-        <img src="${url}" data-preview-url="${url}" alt="Photo ${i+1}" draggable="false">
+      return `<div class="preview-item" draggable="true" data-photo-item="${i}" aria-label="Photo ${i+1}${i===lead?', principale':''}">
+        <div class="preview-photo-frame"><img src="${url}" data-preview-url="${url}" alt="Photo ${i+1}" draggable="false"${focusAttrs(state.draftPhotoFocuses[i])}>
         <button type="button" class="remove-photo" data-remove-photo="${i}" aria-label="Supprimer la photo ${i+1}">×</button>
         <div class="photo-drag-handle" aria-hidden="true">≡</div>
-        ${i===lead?'<div class="primary-photo-label">Principale</div>':''}
+        ${i===lead?'<div class="primary-photo-label">Principale</div>':''}</div>
+        <button type="button" class="focus-preview-btn" data-focus-draft="${i}" draggable="false" aria-label="Recentrer la photo ${i+1}">⌖ Recentrer</button>
         <select class="atelier-photo-kind" aria-label="Catégorie photo ${i+1}" data-kind-photo="${i}">${['purchase','sale','unknown'].map(k=>`<option value="${k}" ${photoKind(state.draftPhotoKinds[i])===k?'selected':''}>${photoKindLabel(k)}</option>`).join('')}</select>
       </div>`;
     }).join('');
 
+    bindFocusedImages(root);
+    root.querySelectorAll('[data-focus-draft]').forEach(btn=>btn.addEventListener('click',e=>{e.stopPropagation();const i=Number(btn.dataset.focusDraft);openPhotoFocusEditor(state.draftPhotos[i],state.draftPhotoFocuses[i],p=>{state.draftPhotoFocuses[i]=p;state.draftFocusTouched.add(i);state.draftFocusDirty=true;renderPhotoPreview();});}));
     root.querySelectorAll('[data-remove-photo]').forEach(btn => btn.addEventListener('click', e => {
       e.stopPropagation();
       const index = Number(btn.dataset.removePhoto);
       if (state.draftPhotoKinds[index]==='purchase' && !confirm('Retirer cette photo d’achat ? Elle sera supprimée de la fiche à l’enregistrement.')) return;
       state.draftPhotos.splice(index, 1);
       state.draftPhotoKinds.splice(index,1);
+      state.draftPhotoFocuses.splice(index,1);
+      state.draftPhotoIds.splice(index,1);
       state.draftPhotosDirty = true;
       renderPhotoPreview();
     }));
@@ -4468,6 +4621,7 @@
         const remove = el.querySelector('[data-remove-photo]');
         if (remove) remove.dataset.removePhoto = String(index);
         const kind = el.querySelector('[data-kind-photo]'); if (kind) kind.dataset.kindPhoto = String(index);
+        const focus=el.querySelector('[data-focus-draft]');if(focus)focus.dataset.focusDraft=String(index);
       });
     };
 
@@ -4561,7 +4715,7 @@
 
     if (state.syncBusy) return alert('Une synchronisation est en cours. Réessaie dans quelques instants.');
     if (old && old.folderId !== state.draftBaseFolderId) return alert('Le dossier de cette montre a changé depuis l’ouverture. Ferme et rouvre la fiche.');
-    if (old && state.draftPhotosDirty && old.updatedAt !== state.draftBaseUpdatedAt) {
+    if (old && (state.draftPhotosDirty || state.draftFocusDirty) && (old.updatedAt !== state.draftBaseUpdatedAt || (state.draftFocusDirty && !state.draftPhotosDirty && old.photoIds?.some((id,i)=>id!==state.draftPhotoIds[i])))) {
       alert('Cette fiche a été synchronisée depuis l’ouverture. Ferme et rouvre la fiche avant de modifier ses photos, afin de ne pas perdre de nouvelles données.');
       return;
     }
@@ -4577,7 +4731,17 @@
     const changeStatus=(movedToAnotherFolder || !old) && targetStatus && previousStatus!==targetStatus;
     if (changeStatus && old && targetStatus==='ready' && !confirm('Classer cette montre comme prête à vendre ? Cela ne renseigne aucune mesure technique.')) return;
     const stageEvent=changeStatus ? {id:newUuid(),phase:'status',status:targetStatus,notes:'Classement manuel dans « '+destination.name+' ».',measurements:{},occurredAt:new Date().toISOString(),createdAt:new Date().toISOString(),source:'manual',pending:true} : null;
-    const photosChanged = !old || state.draftPhotosDirty || old.pendingSync === 'full' || old.pendingSync === true;
+    let photosChanged = !old || state.draftPhotosDirty || old.pendingSync === 'full' || old.pendingSync === true;
+    const edits={...(old?.photoFocusEdits || {})};
+    if(old && state.draftFocusDirty && !photosChanged){
+      for(let i=0;i<state.draftPhotoFocuses.length;i++){
+        if(!state.draftFocusTouched.has(i) || sameFocus(state.draftPhotoFocuses[i],old.photoFocuses?.[i]))continue;
+        const id=state.draftPhotoIds[i];
+        if(id && id===old.photoIds?.[i])edits[id]=photoFocus(state.draftPhotoFocuses[i]);
+        else if(FolioCloud.isSignedIn())return alert('Synchronise la fiche et rouvre-la avant de recentrer cette photo.');
+        else photosChanged=true;
+      }
+    }
     const data = {
       ...(old || {}),
       id: old ? old.id : newUuid(),
@@ -4591,6 +4755,9 @@
       sellPrice,
       photos: !old || state.draftPhotosDirty ? [...state.draftPhotos] : old.photos || [],
       photoKinds: !old || state.draftPhotosDirty ? [...state.draftPhotoKinds] : old.photoKinds || [],
+      photoFocuses: !old || state.draftPhotosDirty ? state.draftPhotoFocuses.map(photoFocus) : state.draftFocusDirty ? state.draftPhotoFocuses.map((p,i)=>state.draftFocusTouched.has(i)?photoFocus(p):photoFocus(old.photoFocuses?.[i])) : old.photoFocuses || [],
+      photoIds: !old || state.draftPhotosDirty ? [...state.draftPhotoIds] : old.photoIds || [],
+      photoFocusEdits:edits,
       workshopEvents: [...workshopEvents(old), ...(stageEvent ? [stageEvent] : [])],
       order: old && old.folderId === destinationFolderId ? old.order : topOrderForFolder(destinationFolderId, old?.id || null),
       createdAt: old?.createdAt || Date.now(),
@@ -4730,11 +4897,13 @@
   }
 
   async function hydrateImportedItem(w, folderIdMap = new Map()) {
-    const typed = (w.photos || []).map((p,i)=>({blob:dataURLToBlob(p),kind:photoKind(w.photoKinds?.[i])})).filter(p=>p.blob);
+    const typed = (w.photos || []).map((p,i)=>({blob:dataURLToBlob(p),kind:photoKind(w.photoKinds?.[i]),focus:photoFocus(w.photoFocuses?.[i])})).filter(p=>p.blob);
     const photos = typed.map(p=>p.blob);
     return {
       ...w,
       photoKinds:typed.map(p=>p.kind),
+      photoFocuses:typed.map(p=>p.focus),
+      photoIds:[],photoFocusEdits:{},
       workshopEvents: workshopEvents(w).map(e => ({...e, pending:true})),
       folderId: folderIdMap.get(w.folderId) || w.folderId,
       photos,
@@ -5026,6 +5195,7 @@
     }
   })();
 
+  window.addEventListener('resize',()=>{bindFocusedImages(els.main);bindFocusedImages(els.sheetContent);});
   window.addEventListener('online', () => {
     if (FolioCloud.isSignedIn()) syncNow({ silent:true });
   });

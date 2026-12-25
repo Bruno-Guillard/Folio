@@ -26,3 +26,6 @@ L'accès aux discussions ChatGPT en temps réel n'est pas un déclencheur du sit
 
 ## Cycle commercial
 - « À vendre » signifie prête à vendre ; « En vente » signifie annonce effectivement publiée. Bruno confirme publication et vente (montant réel). Ne pas confondre prix demandé et recette de vente. Ne jamais publier ni déclarer vendue sans confirmation explicite.
+
+## Centrage non destructif (6.39)
+Chaque photo conserve son point focal normalisé dans `folio_photos.focus_x` et `focus_y` (0 à 1, centre 0,5). Le point guide le cadrage d’affichage sans toucher au fichier original. Le centrage seul met à jour les deux colonnes de la photo identifiée, jamais son fichier, son type, sa montre ou les prix.
