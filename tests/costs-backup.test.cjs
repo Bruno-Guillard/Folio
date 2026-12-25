@@ -38,6 +38,10 @@ const rows=t.archiveRows(t.state.watches,t.state.folders);
 const summary=t.archiveSummary(rows,10);
 assert.equal(summary.cost,151);assert.equal(summary.treasury,-56);assert.equal(summary.profit,17);
 assert.equal(rows.find(r=>r.id==='new').profit,null);assert.equal(rows.find(r=>r.id==='excluded').included,false);
+assert.equal(rows.find(r=>r.id==='old').status,'Vendus');
+assert.equal(rows.find(r=>r.id==='new').status,'En vente');
+assert.equal(rows.find(r=>r.id==='excluded').status,'Collection');
+assert.equal(rows.find(r=>r.id==='service').status,'Réparation');
 assert.match(t.folderRowHtml(sold,[legacy]),/63 €/);
 assert.match(t.homeSummaryHtml(totals),/-56 €/);
 assert.equal(t.folderWatches('l',{mode:'costTotal',direction:'asc'})[0].id,'new');
@@ -52,8 +56,17 @@ assert.equal(t.folderWatches('l',{mode:'costTotal',direction:'asc'})[0].id,'new'
  assert.equal(restored.photos.length,1);assert.equal(await restored.photos[0].text(),'original');
  assert.equal(restored.photoKinds[0],'purchase');assert.equal(restored.photoFocuses[0].x,.2);
  assert.equal(t.totalCost(restored),63);assert.equal(restored.extraCosts[1].label,'Nouvelle masse');
- const csv=FolioExport.csv(rows);assert.match(csv,/Coût total/);assert.doesNotMatch(csv,/Description|Titre annonce|Nouvelle masse|=1\+1/);
- const csvDetailed=FolioExport.csv(rows,{detailed:true});assert.match(csvDetailed,/Bracelet : 3 €/);assert.match(csvDetailed,/Nouvelle masse : 15 €/);assert.match(csvDetailed,/"'=1\+1"/);
+ const csv=FolioExport.csv(rows,{summary});assert.match(csv,/Coût total/);assert.doesNotMatch(csv,/Description|Titre annonce|Nouvelle masse|=1\+1|État non renseigné/);
+ const csvDetailed=FolioExport.csv(rows,{detailed:true,summary});assert.match(csvDetailed,/Bracelet : 3 €/);assert.match(csvDetailed,/Nouvelle masse : 15 €/);assert.match(csvDetailed,/"'=1\+1"/);
+ for(const [text,width] of [[csv,11],[csvDetailed,14]]){
+  const [title,labels,values,spacer,header,...data]=text.trimEnd().split('\r\n');
+  assert.match(title,/Total général.*Dossiers inclus/);
+  assert.match(labels,/"Bénéfice réalisé \(€\)";"Trésorerie \(€\)";"Coût total \(€\)";"Recette \(€\)";"Frais divers \(€\)"/);
+  assert.match(values,/^"17";"-56";"151";"105";"10";/);
+  assert.equal(title.split(';').length,width);assert.equal(labels.split(';').length,width);assert.equal(values.split(';').length,width);assert.equal(spacer.split(';').length,width);
+  assert.match(header,/Dossier.*État/);assert.equal(data.length,rows.length);
+ }
+ const empty=FolioExport.csv([],{summary:t.archiveSummary([],0)});assert.match(empty,/"0";"0";"0";"0";"0";/);
  const long='Texte de description\n'.repeat(1000),multilineName='10 Seiko\r\n Cadran bleu';
  const longRow={...rows.find(r=>r.id==='new'),name:multilineName,description:long,listingTitle:long,lines:[{label:long,amount:18}]};
  const compactLong=FolioExport.csv([longRow]);

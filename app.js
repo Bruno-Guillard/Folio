@@ -131,8 +131,14 @@
     const event = workshopEvents(w).slice().reverse().find(e => WORKSHOP_STATES[e.status] && e.status !== 'unrecorded');
     return event?.status || (folderStage(folder)==='ready' || folderStage(folder)==='listed' ? 'ready' : isWorkshopFolder(folder) ? (folderStage(folder)==='repair' ? 'to_repair' : 'to_check') : 'unrecorded');
   }
+  // The current displayed state is the folder itself; historical technical
+  // assessments remain in the journal and are never rewritten as classifications.
+  function watchFolderState(w, folder = state.folders.find(f => f.id === w?.folderId)) {
+    const stage=folderStage(folder);
+    return {label:folder?.name || 'Sans dossier',tone:({repair:'red',ready:'green',listed:'amber',sold:'green'}[stage] || 'neutral')};
+  }
   function workshopBadge(w, folder) {
-    const [label, tone] = WORKSHOP_STATES[workshopStatus(w, folder)];
+    const {label,tone} = watchFolderState(w, folder);
     return '<span class="atelier-badge atelier-' + tone + '"><span class="atelier-dot"></span>' + esc(label) + '</span>';
   }
   const focusCoord = v => v===null || v===undefined || v==='' || !Number.isFinite(Number(v)) ? .5 : Math.max(0,Math.min(1,Number(v)));
@@ -4265,7 +4271,7 @@
     const positionFields = positions.map((p,i)=>'<div class="atelier-position"><strong>'+esc(p)+'</strong><div class="atelier-measure-fields">'+numberField('atelierRate'+i,'Marche (s/j)')+numberField('atelierAmp'+i,'Amplitude (°)',0,360)+numberField('atelierBE'+i,'BE (ms)',0,20)+'</div></div>').join('');
     openSheet('<h2 class="sheet-title">Carnet d’atelier</h2><form id="atelierForm" class="form"><div class="field"><label>Phase</label><select id="atelierPhase">'+Object.entries(WORKSHOP_PHASES).map(([k,v])=>'<option value="'+k+'" '+(k===defaultPhase?'selected':'')+'>'+esc(v)+'</option>').join('')+'</select></div>'+
       '<div class="field"><label>État après ce suivi</label><select id="atelierStatus"><option value="">Inchangé</option>'+Object.entries(WORKSHOP_STATES).filter(([k])=>k!=='unrecorded').map(([k,v])=>'<option value="'+k+'">'+esc(v[0])+'</option>').join('')+'</select></div>'+
-      '<div class="login-note">La validation « Prête à vendre » déplace une montre de À réparer vers À vendre. Un nouveau problème peut la ramener à l’atelier.</div>'+
+      '<div class="login-note">L’état affiché sur la fiche suit son dossier. Ce suivi conserve le constat technique dans le journal. La validation « Prête à vendre » déplace une montre de À réparer vers À vendre. Un nouveau problème peut la ramener à l’atelier.</div>'+
       '<div class="field"><label>Date et heure</label><input id="atelierDate" type="datetime-local" value="'+localNow+'" required></div>'+
       '<div class="field"><label>Constat, travaux ou contrôles</label><textarea id="atelierNotes" placeholder="Problème observé, travail effectué, résultat des essais…"></textarea></div>'+
       '<details class="atelier-details" open><summary>Mesures timegrapher</summary>'+positionFields+'</details>'+
@@ -4316,7 +4322,7 @@
     const stage=folderStage(folder);
     if (num(w.sellPrice)!==null) return '';
     const actions=[];
-    if (stage==='ready' && workshopStatus(w,folder)==='ready' && stageFolder('listed'))
+    if (stage==='ready' && stageFolder('listed'))
       actions.push('<button class="btn primary" data-action="mark-listed">Annonce publiée</button>');
     if (stage==='ready' || stage==='listed') {
       if (stageFolder('sold')) actions.push('<button class="btn secondary" data-action="mark-sold">Vendu · Enregistrer la vente</button>');
@@ -4329,7 +4335,7 @@
     const stage=folderStage(state.folders.find(f=>f.id===w.folderId));
     const sold=action==='sold';
     const target=stageFolder(sold?'sold':'listed');
-    if (!target || num(w.sellPrice)!==null || (sold ? !['ready','listed'].includes(stage) : stage!=='ready' || workshopStatus(w)!=='ready')) return;
+    if (!target || num(w.sellPrice)!==null || (sold ? !['ready','listed'].includes(stage) : stage!=='ready')) return;
     openSheet(`<h2 class="sheet-title">${sold?'Enregistrer la vente':'Annonce publiée'}</h2><form id="commercialMoveForm" class="form"><p>${esc(w.name)} · Déplacer dans « ${esc(target.name)} ».</p>${sold?'<div class="field"><label for="realSalePrice">Prix de vente réel (€)</label><input id="realSalePrice" type="number" step="0.01" min="0" inputmode="decimal" required></div>':'<div class="login-note">Confirme que ton annonce est déjà en ligne. Folio ne publie pas l’annonce à ta place.</div>'}<div class="form-actions"><button type="button" class="btn secondary" data-close>Annuler</button><button type="submit" class="btn primary">${sold?'Confirmer la vente':'Confirmer la publication'}</button></div></form>`);
     const q=s=>els.sheetContent.querySelector(s);
     q('[data-close]').addEventListener('click',closeSheet);
@@ -4337,7 +4343,7 @@
       e.preventDefault();
       if (state.syncBusy || state.workshopSaving) return alert('Une synchronisation est en cours. Réessaie dans quelques instants.');
       const current=await WatchDB.get('watches',watchId);
-      if (!current || current.folderId!==w.folderId || current.updatedAt!==w.updatedAt || num(current.sellPrice)!==null || (!sold && workshopStatus(current)!=='ready')) return alert('La fiche a changé. Ferme cette fenêtre et réessaie.');
+      if (!current || current.folderId!==w.folderId || current.updatedAt!==w.updatedAt || num(current.sellPrice)!==null) return alert('La fiche a changé. Ferme cette fenêtre et réessaie.');
       const price=sold?num(q('#realSalePrice').value):null;
       if (sold && (price===null || !Number.isFinite(price) || price<0)) return alert('Indique le prix de vente réel.');
       const next={...current,folderId:target.id,sellPrice:price,order:topOrderForFolder(target.id,current.id),updatedAt:Date.now(),pendingSync:current.pendingSync==='full' || current.pendingSync===true ? 'full':'meta'};
@@ -5237,7 +5243,7 @@
       const date=createdAt?new Date(createdAt).toLocaleDateString('fr-FR'):'—';
       return {id:w.id,folderId:w.folderId,folder:f?.name||'Sans dossier',name:w.name||'Sans nom',createdAt,date,
         included:folderIncludedInTotals(f),buy:num(w.buyPrice),fees:feeTotal(w),lines:extraCostLines(w),cost:totalCost(w),asking:num(w.askingPrice),sell:num(w.sellPrice),
-        profit:watchProfit(w,f),status:isRepairFolder(f)?'Réparation':WORKSHOP_STATES[workshopStatus(w,f)]?.[0]||'',
+        profit:watchProfit(w,f),status:watchFolderState(w,f).label,
         description:w.description||'',listingTitle:w.listingTitle||''};
     });
   }
@@ -5296,7 +5302,7 @@
         ${connected?`<button class="sheet-action" data-export="sync"><strong>Synchroniser avant la sauvegarde</strong><small>Récupérer les derniers changements de tes autres appareils.</small></button>`:''}
         <button class="sheet-action import-primary" data-export="archive"><strong>Archive complète · HTML</strong><small>Catalogue filtrable et fiches avec photos, historique et frais. S’ouvre sans internet dans un navigateur. Contient aussi la sauvegarde réimportable.</small></button>
         <button class="sheet-action" data-export="backup"><strong>Sauvegarde · .folio</strong><small>Toutes les données et photos locales, à réimporter dans Folio en cas de besoin.</small></button>
-        <button class="sheet-action" data-export="csv"><strong>Tableau comptable · CSV</strong><small>Une ligne compacte par montre : achat, frais, coût total, vente et bénéfice. Excel et Numbers.</small></button>
+        <button class="sheet-action" data-export="csv"><strong>Tableau comptable · CSV</strong><small>Total général et une ligne compacte par montre : achat, frais, coût total, vente et bénéfice. Excel et Numbers.</small></button>
         <button class="sheet-action" data-export="csv-detailed"><strong>Tableau détaillé · CSV</strong><small>Ajoute les motifs des frais, les descriptions et les titres d’annonces. Les textes longs peuvent agrandir les lignes.</small></button>
         <button class="sheet-action" data-export="back">Retour au menu</button>
       </div>
@@ -5342,15 +5348,17 @@
     const payload=await buildBackupPayload();
     const rows=archiveRows(payload.items,payload.folders);
     const filename='Folio-'+safeStamp();
-    const report={filename,payload,rows,summary:archiveSummary(rows,payload.settings.miscExpenses),
-      photoCount:payload.items.reduce((n,w)=>n+(w.photos?.length||0),0),csv:FolioExport.csv(rows),csvDetailed:FolioExport.csv(rows,{detailed:true})};
+    const summary=archiveSummary(rows,payload.settings.miscExpenses);
+    const report={filename,payload,rows,summary,
+      photoCount:payload.items.reduce((n,w)=>n+(w.photos?.length||0),0),csv:FolioExport.csv(rows,{summary}),csvDetailed:FolioExport.csv(rows,{detailed:true,summary})};
     downloadFile(FolioExport.offlineHtml(report),filename+'.html','text/html;charset=utf-8');
     closeSheet();toast('Archive Folio hors ligne exportée');
   }
 
   function exportCsv(detailed=false) {
     const rows=archiveRows(state.watches,state.folders);
-    downloadFile(FolioExport.csv(rows,{detailed}),'Folio-'+(detailed?'detail-':'tableau-')+safeStamp()+'.csv','text/csv;charset=utf-8');
+    const summary=archiveSummary(rows,state.miscExpenses);
+    downloadFile(FolioExport.csv(rows,{detailed,summary}),'Folio-'+(detailed?'detail-':'tableau-')+safeStamp()+'.csv','text/csv;charset=utf-8');
     closeSheet();toast('Tableau Folio exporté');
   }
 

@@ -1,6 +1,6 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const code=fs.readFileSync(__dirname+'/../app.js','utf8');
-const testCode=code.slice(0,code.indexOf("  els.backBtn.addEventListener('click'"))+'\n globalThis.test={state,workshopStatus,workshopEvents,workshopBadge,orderedWatchPhotos,workshopHtml,atelierMeasurementsHtml,moveDraftPhoto,watchProfit,totals,applyRemoteLibrary,pushPending,photoKind,hydrateImportedItem,applyWorkshopEvent,workshopMoveTarget,commercialActions,folderStage,workflowFolderRank,photoFocus,focusGeometry,pushPhotoFocusEdits};\n})();';
+const testCode=code.slice(0,code.indexOf("  els.backBtn.addEventListener('click'"))+'\n globalThis.test={state,workshopStatus,watchFolderState,workshopEvents,workshopBadge,orderedWatchPhotos,workshopHtml,atelierMeasurementsHtml,moveDraftPhoto,watchProfit,totals,applyRemoteLibrary,pushPending,photoKind,hydrateImportedItem,applyWorkshopEvent,workshopMoveTarget,commercialActions,folderStage,workflowFolderRank,photoFocus,focusGeometry,pushPhotoFocusEdits};\n})();';
 const db={folders:new Map(),watches:new Map(),settings:new Map(),syncQueue:new Map()};
 const WatchDB={
  getAll:async s=>[...db[s].values()], get:async(s,id)=>db[s].get(id),
@@ -23,6 +23,24 @@ const e2={id:'e2',phase:'intervention',status:'in_progress',notes:'Nettoyage eff
 const e3={id:'e3',phase:'final',status:'ready',notes:'Contrôles terminés',measurements:{positions:{CH:{rate:3,amplitude:245,beat_error:.2}},rdm_hours:46},occurredAt:'2026-12-03T10:00:00Z',source:'manual',pending:true};
 const ww={...w,workshopEvents:[e3,e1,e2]};
 assert.equal(t.workshopStatus(ww),'ready');
+// Folder classification always wins for the current badge, with or without
+// historical workshop events. Those events remain intact for technical review.
+for(const f of [...t.state.folders,{id:'service',name:'Réparation'},{id:'custom',name:'À expertiser'}]){
+  for(const events of [[],[e1],[e2,e3]]){
+    const record={...w,folderId:f.id,workshopEvents:events};
+    const before=JSON.stringify(record.workshopEvents);
+    assert.equal(t.watchFolderState(record,f).label,f.name);
+    assert(t.workshopBadge(record,f).includes(f.name));
+    assert.equal(JSON.stringify(record.workshopEvents),before);
+  }
+}
+assert.equal(t.watchFolderState(w).tone,'red');
+assert.equal(t.watchFolderState({...w,folderId:'r'}).tone,'green');
+assert.equal(t.watchFolderState({...w,folderId:'b'}).label,'En vente');
+assert.equal(t.watchFolderState({...w,folderId:'c'}).label,'Vendus');
+assert.equal(t.watchFolderState({...w,folderId:'x'}).label,'Collection');
+assert.equal(t.watchFolderState({...w,folderId:'missing'}).label,'Sans dossier');
+assert(t.commercialActions({...w,folderId:'r',workshopEvents:[e1]},ready).includes('Annonce publiée'));
 const toReady=t.applyWorkshopEvent({...w,workshopEvents:[e1,e2]},e3);
 assert.equal(toReady.folderId,'r');
 assert.equal(toReady.id,w.id);

@@ -1,7 +1,7 @@
 /* Local-only, self-contained archive and spreadsheet exports. No external dependencies. */
 const FolioExport = (() => {
   'use strict';
-  function csv(rows,{detailed=false}={}) {
+  function csv(rows,{detailed=false,summary=null}={}) {
     const quote = value => '"' + String(value ?? '').replace(/"/g,'""') + '"';
     // Escape spreadsheet formulas only in string columns. Monetary columns are numbers.
     const safeText = value => /^[\s]*[=+\-@\t\r]/.test(String(value??'')) ? "'" + String(value??'') : String(value??'');
@@ -19,7 +19,16 @@ const FolioExport = (() => {
     ]:[
       singleLine(r.folder),singleLine(r.name),number(r.buy),number(r.fees),number(r.cost),number(r.sell),number(r.profit),number(r.asking),singleLine(r.date),r.included?'Oui':'Non',singleLine(r.status)
     ]);
-    return '\uFEFF'+[headers,...lines].map(row=>row.map(quote).join(';')).join('\r\n')+'\r\n';
+    // Same five financial figures as Folio's home screen. A short preamble
+    // stays separate from the item rows and uses the same rectangular CSV width.
+    const preamble=summary?[
+      ['Total général','Dossiers inclus'],
+      ['Bénéfice réalisé (€)','Trésorerie (€)','Coût total (€)','Recette (€)','Frais divers (€)'],
+      [number(summary.profit),number(summary.treasury),number(summary.cost),number(summary.sell),number(summary.misc)],
+      []
+    ]:[];
+    const padded=row=>Array.from({length:headers.length},(_,i)=>row[i]??'');
+    return '\uFEFF'+[...preamble,headers,...lines].map(row=>padded(row).map(quote).join(';')).join('\r\n')+'\r\n';
   }
   function offlineViewer() {
     'use strict';
