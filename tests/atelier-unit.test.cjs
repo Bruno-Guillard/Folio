@@ -29,7 +29,7 @@ assert.equal(toReady.id,w.id);
 assert.equal(toReady.buyPrice,w.buyPrice);
 assert.equal(toReady.photos,w.photos);
 assert.equal(t.orderedWatchPhotos(toReady)[0].kind,'sale');
-assert.equal(t.orderedWatchPhotos({...toReady,photoKinds:['purchase','unknown']})[0].kind,'purchase');
+assert.equal(t.orderedWatchPhotos({...toReady,photoKinds:['purchase','unknown']})[0].kind,'sale');
 assert(t.commercialActions(toReady,ready).includes('Annonce publiée'));
 assert(t.commercialActions(toReady,ready).includes('Enregistrer la vente'));
 const reopened={...e2,id:'e4',occurredAt:'2026-12-04T10:00:00Z'};

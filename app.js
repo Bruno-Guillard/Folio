@@ -80,8 +80,35 @@
     const target=workshopMoveTarget(next,event);
     return target ? {...next,folderId:target.id,order:topOrderForFolder(target.id,w.id)} : next;
   }
-  const photoKind = k => ['purchase','sale'].includes(k) ? k : 'unknown';
-  const photoKindLabel = k => ({purchase:'Achat',sale:'Vente',unknown:'Non classée'}[photoKind(k)]);
+  const photoKind = k => k==='purchase' ? 'purchase' : 'sale';
+  const photoKindLabel = k => ({purchase:'Achat',sale:'Vente'}[photoKind(k)]);
+  const PHOTO_GALLERIES = [
+    {kind:'purchase', title:'Photos d’achat', empty:'Aucune photo d’achat'},
+    {kind:'sale', title:'Photos de vente', empty:'Aucune photo de vente'}
+  ];
+  // Keep the original indexes: the category is presentation only, not a second
+  // copy of the photo data. Per Bruno’s preference, old unclassified photos count as sale photos.
+  function photoGalleryGroups(photos) {
+    return PHOTO_GALLERIES.map(g=>({...g,photos:photos.filter(p=>photoKind(p.kind)===g.kind)}));
+  }
+  function detailPhotoGalleries(photos,urls,active) {
+    const indexed=photos.map((p,i)=>({...p,displayIndex:i}));
+    return `<div class="detail-photo-galleries">${photoGalleryGroups(indexed).map(g=>`
+      <section class="photo-gallery-card" aria-label="${g.title}">
+        <div class="photo-gallery-heading"><h2>${g.title}</h2><span>${g.photos.length}</span></div>
+        ${g.photos.length ? `<div class="photo-strip">${g.photos.map(p=>`<button type="button" class="photo-thumb-button${p.displayIndex===active?' active':''}" data-photo-index="${p.displayIndex}" aria-label="Photo ${p.index+1} · ${photoKindLabel(p.kind)}" aria-pressed="${p.displayIndex===active}"><img class="thumb" src="${urls[p.displayIndex]}" alt=""${focusAttrs(p.focus)}></button>`).join('')}</div>` : `<p class="photo-gallery-empty">${g.empty}</p>`}
+      </section>`).join('')}</div>`;
+  }
+  function draftPhotoGalleryFields() {
+    return `<div id="photoPreview" class="draft-photo-galleries">${PHOTO_GALLERIES.map(g=>`
+      <section class="photo-input-wrap photo-gallery-card" data-photo-gallery="${g.kind}" aria-label="${g.title}">
+        <div class="photo-gallery-heading"><h2>${g.title}</h2><span data-photo-count>0</span></div>
+        <button type="button" class="btn secondary gallery-upload-btn" data-add-photos="${g.kind}" aria-label="Ajouter des ${g.title.toLowerCase()}">＋ Ajouter des photos</button><input id="${g.kind}Photos" type="file" accept="image/*" multiple hidden><div class="drop-hint">Ou glisse les fichiers ici.</div>
+        <p class="photo-gallery-empty" data-photo-empty>${g.empty}</p>
+        <div class="photo-preview-grid" data-photo-grid></div>
+      </section>`).join('')}</div>`;
+  }
+
   const WORKSHOP_STATES = {
     to_check: ['À contrôler','neutral'],
     to_repair: ['À réparer','red'],
@@ -130,8 +157,7 @@
   }
   function orderedWatchPhotos(w, folder = state.folders.find(f => f.id === w?.folderId)) {
     const prefer = isWorkshopFolder(folder) ? 'purchase' : 'sale';
-    const fallback = prefer === 'purchase' ? 'sale' : 'purchase';
-    const score = kind => kind === prefer ? 0 : kind === fallback ? 1 : 2;
+    const score = kind => kind === prefer ? 0 : 1;
     return (Array.isArray(w?.photos) ? w.photos : []).map((blob,index) => ({blob,index,kind:photoKind(w.photoKinds?.[index]),focus:photoFocus(w.photoFocuses?.[index]),photoId:w.photoIds?.[index]||null}))
       .sort((a,b) => score(a.kind)-score(b.kind) || a.index-b.index);
   }
@@ -4188,12 +4214,10 @@
       const active=Math.max(0,photos.findIndex(p=>p.index===state.detailPhotoIndex));
       if (urls.length) {
         html += `<div class="detail-hero"><img id="heroPhoto" src="${urls[active]}" alt="${esc(w.name)}"${focusAttrs(photos[active].focus)}><span class="detail-photo-kind" id="heroPhotoKind">${photoKindLabel(photos[active].kind)}</span><button type="button" class="photo-focus-quick" data-action="focus-photo" aria-label="Recentrer cette photo"><span aria-hidden="true">⌖</span> Recentrer</button></div>`;
-        if (urls.length > 1) {
-          html += `<div class="photo-strip">${urls.map((u,i)=>`<img class="thumb ${i===active?'active':''}" data-photo-index="${i}" src="${u}" alt="Photo ${i+1} · ${photoKindLabel(photos[i].kind)}" title="${photoKindLabel(photos[i].kind)}"${focusAttrs(photos[i].focus)}>`).join('')}</div>`;
-        }
       } else {
         html += `<div class="detail-hero"><div class="photo-placeholder">⌚</div></div>`;
       }
+      html += detailPhotoGalleries(photos,urls,active);
 
       html += `
         <h1 class="detail-title">${esc(w.name || 'Sans nom')}</h1>
@@ -4207,19 +4231,7 @@
         ${num(w.fees) ? `<div class="detail-folder">Frais inclus dans le calcul : ${euro(w.fees)}</div>` : ''}
         ${w.description ? `<div class="detail-description">${esc(w.description)}</div>` : ''}`;
 
-      setTimeout(() => {
-        document.querySelectorAll('.thumb').forEach((el, i) => {
-          el.addEventListener('click', () => {
-            const hero = document.getElementById('heroPhoto');
-            if (hero) {hero.src=urls[i];setFocusAttrs(hero,photos[i].focus);}
-            state.detailPhotoIndex=photos[i].index;
-            const badge = document.getElementById('heroPhotoKind');
-            if (badge) badge.textContent = photoKindLabel(photos[i].kind);
-            document.querySelectorAll('.thumb').forEach(x => x.classList.remove('active'));
-            el.classList.add('active');
-          });
-        });
-      }, 0);
+
     } else {
       html += `
         <div class="repair-detail-icon">🔧</div>
@@ -4239,6 +4251,21 @@
         <button class="btn danger" data-action="delete-watch">Supprimer</button>
       </div>`;
     els.main.innerHTML = html;
+    if (!repair) {
+      const photos=orderedWatchPhotos(w,folder);
+      const hero=els.main.querySelector('#heroPhoto');
+      const badge=els.main.querySelector('#heroPhotoKind');
+      const thumbs=els.main.querySelectorAll('[data-photo-index]');
+      thumbs.forEach(btn=>btn.addEventListener('click',()=>{
+        const photo=photos[Number(btn.dataset.photoIndex)];
+        if(!photo || !hero)return;
+        hero.src=btn.querySelector('img').src;
+        setFocusAttrs(hero,photo.focus);
+        state.detailPhotoIndex=photo.index;
+        if(badge)badge.textContent=photoKindLabel(photo.kind);
+        thumbs.forEach(el=>{el.classList.toggle('active',el===btn);el.setAttribute('aria-pressed',String(el===btn));});
+      }));
+    }
     bindCommon();
   }
 
@@ -4512,13 +4539,7 @@
         <div class="field"><label>Titre de l’annonce</label><input id="listingTitle" value="${esc(w?.listingTitle ?? w?.name ?? '')}" placeholder="Ex. Seiko automatique vintage – cadran bleu"></div>
         <div class="field"><label>Prix demandé (€)</label><input id="askingPrice" inputmode="decimal" type="number" step="0.01" min="0" value="${w?.askingPrice ?? ''}" placeholder="Ex. 120"></div>
         <div class="field"><label>Dossier</label><select id="watchFolder">${state.folders.filter(f => !isRepairFolder(f)).map(f=>`<option value="${f.id}" ${f.id===folderId?'selected':''}>${esc(f.name)}</option>`).join('')}</select></div>
-        <div id="photoDropZone" class="photo-input-wrap" tabindex="0">
-          <div class="atelier-photo-buttons"><label class="btn secondary">＋ Photos d’achat<input id="purchasePhotos" type="file" accept="image/*" multiple hidden></label><label class="btn secondary">＋ Photos de vente<input id="salePhotos" type="file" accept="image/*" multiple hidden></label></div>
-          <div class="drop-hint">Glisse ici tes fichiers ou choisis leur catégorie.</div>
-          <div class="field atelier-drop-type"><label>Catégorie en glisser-déposer</label><select id="dropPhotoKind"><option value="purchase">Photo d’achat</option><option value="sale">Photo de vente</option></select></div>
-          <div class="photo-order-hint">Les photos d’origine sont conservées. Modifie leur catégorie ou leur ordre si besoin.</div>
-          <div id="photoPreview" class="photo-preview-grid" aria-label="Photos de l’objet"></div>
-        </div>
+        ${draftPhotoGalleryFields()}
         <div class="field"><label>Description</label><textarea id="watchDescription" placeholder="État, référence, calibre, mesures, notes…">${esc(w?.description || '')}</textarea></div>
         <div class="money-grid">
           <div class="field"><label>Prix d'achat (€)</label><input id="buyPrice" inputmode="decimal" type="number" step="0.01" min="0" value="${w?.buyPrice ?? ''}"></div>
@@ -4531,8 +4552,7 @@
 
     const q = s => els.sheetContent.querySelector(s);
     q('[data-close]').addEventListener('click', closeSheet);
-    q('#dropPhotoKind').value = isWorkshopFolder(state.folders.find(f=>f.id===folderId)) ? 'purchase' : 'sale';
-    q('#watchFolder').addEventListener('change',()=> { q('#dropPhotoKind').value = isWorkshopFolder(state.folders.find(f=>f.id===q('#watchFolder').value)) ? 'purchase' : 'sale'; renderPhotoPreview(); });
+    q('#watchFolder').addEventListener('change',renderPhotoPreview);
     const addImageFiles = (files,kind) => {
       const images = [...files].filter(f => {
         if (!f) return false;
@@ -4548,33 +4568,43 @@
       renderPhotoPreview();
     };
 
-    for (const [selector,kind] of [['#purchasePhotos','purchase'],['#salePhotos','sale']]) q(selector).addEventListener('change', e=> { addImageFiles(e.target.files || [],kind); e.target.value=''; });
+    for (const kind of ['purchase','sale']) {
+      const input=q('#'+kind+'Photos');
+      q(`[data-add-photos="${kind}"]`).addEventListener('click',()=>input.click());
+      input.addEventListener('change',e=>{addImageFiles(e.target.files || [],kind);e.target.value='';});
+    }
 
-    const dropZone = q('#photoDropZone');
     const isFileDrag = e => !!(e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files'));
-    ['dragenter','dragover'].forEach(type => dropZone.addEventListener(type, e => {
-      // La zone parente ne doit pas intercepter le glisser interne servant à
-      // réordonner les photos. Elle ne s'active que pour des fichiers venant
-      // du Finder / explorateur de fichiers.
-      if (!isFileDrag(e)) return;
-      e.preventDefault();
-      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
-      dropZone.classList.add('drag-over');
-    }));
-    dropZone.addEventListener('dragleave', e => {
-      if (isFileDrag(e)) dropZone.classList.remove('drag-over');
-    });
-    dropZone.addEventListener('drop', e => {
-      if (!e.dataTransfer?.files?.length) return;
-      e.preventDefault();
-      dropZone.classList.remove('drag-over');
-      addImageFiles(e.dataTransfer.files,q('#dropPhotoKind').value);
-    });
+    for (const kind of ['purchase','sale']) {
+      const dropZone=q(`[data-photo-gallery="${kind}"]`);
+      ['dragenter','dragover'].forEach(type=>dropZone.addEventListener(type,e=>{
+        if(!isFileDrag(e))return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect='copy';
+        dropZone.classList.add('drag-over');
+      }));
+      dropZone.addEventListener('dragleave',e=>{
+        if(isFileDrag(e) && !dropZone.contains(e.relatedTarget))dropZone.classList.remove('drag-over');
+      });
+      dropZone.addEventListener('drop',e=>{
+        if(!e.dataTransfer?.files?.length)return;
+        e.preventDefault();
+        dropZone.classList.remove('drag-over');
+        addImageFiles(e.dataTransfer.files,kind);
+      });
+    }
 
     ['#buyPrice','#fees','#sellPrice'].forEach(s => q(s).addEventListener('input', updateProfitPreview));
     q('#watchForm').addEventListener('submit', saveWatchForm);
     renderPhotoPreview();
     updateProfitPreview();
+  }
+
+  function photoIndexAfterMove(index,from,to) {
+    if(index===from)return to;
+    if(from<to && index>from && index<=to)return index-1;
+    if(from>to && index>=to && index<from)return index+1;
+    return index;
   }
 
   function moveDraftPhoto(from, to) {
@@ -4586,7 +4616,7 @@
     const [focus]=state.draftPhotoFocuses.splice(from,1);
     const [photoId]=state.draftPhotoIds.splice(from,1);
     state.draftPhotos.splice(to, 0, photo);
-    state.draftPhotoKinds.splice(to,0,kind || 'unknown');
+    state.draftPhotoKinds.splice(to,0,photoKind(kind));
     state.draftPhotoFocuses.splice(to,0,photoFocus(focus));
     state.draftPhotoIds.splice(to,0,photoId || null);
     state.draftPhotosDirty = true;
@@ -4599,7 +4629,7 @@
     old.forEach(img => URL.revokeObjectURL(img.dataset.previewUrl));
     const folder = state.folders.find(f => f.id === els.sheetContent.querySelector('#watchFolder')?.value);
     const lead = orderedWatchPhotos({photos:state.draftPhotos,photoKinds:state.draftPhotoKinds},folder)[0]?.index;
-    root.innerHTML = state.draftPhotos.map((blob,i) => {
+    const previewCard = ({blob,index:i}) => {
       const url = URL.createObjectURL(blob);
       return `<div class="preview-item" draggable="true" data-photo-item="${i}" aria-label="Photo ${i+1}${i===lead?', principale':''}">
         <div class="preview-photo-frame"><img src="${url}" data-preview-url="${url}" alt="Photo ${i+1}" draggable="false"${focusAttrs(state.draftPhotoFocuses[i])}>
@@ -4607,9 +4637,17 @@
         <div class="photo-drag-handle" aria-hidden="true">≡</div>
         ${i===lead?'<div class="primary-photo-label">Principale</div>':''}</div>
         <button type="button" class="focus-preview-btn" data-focus-draft="${i}" draggable="false" aria-label="Recentrer la photo ${i+1}">⌖ Recentrer</button>
-        <select class="atelier-photo-kind" aria-label="Catégorie photo ${i+1}" data-kind-photo="${i}">${['purchase','sale','unknown'].map(k=>`<option value="${k}" ${photoKind(state.draftPhotoKinds[i])===k?'selected':''}>${photoKindLabel(k)}</option>`).join('')}</select>
+        <select class="atelier-photo-kind" aria-label="Catégorie photo ${i+1}" data-kind-photo="${i}">${['purchase','sale'].map(k=>`<option value="${k}" ${photoKind(state.draftPhotoKinds[i])===k?'selected':''}>${photoKindLabel(k)}</option>`).join('')}</select>
       </div>`;
-    }).join('');
+    };
+    const groups=photoGalleryGroups(state.draftPhotos.map((blob,index)=>({blob,index,kind:state.draftPhotoKinds[index]})));
+    for (const section of root.querySelectorAll('[data-photo-gallery]')) {
+      const group=groups.find(g=>g.kind===section.dataset.photoGallery);
+      const photos=group?.photos || [];
+      section.querySelector('[data-photo-count]').textContent=String(photos.length);
+      section.querySelector('[data-photo-empty]').hidden=!!photos.length;
+      section.querySelector('[data-photo-grid]').innerHTML=photos.map(previewCard).join('');
+    }
 
     bindFocusedImages(root);
     root.querySelectorAll('[data-focus-draft]').forEach(btn=>btn.addEventListener('click',e=>{e.stopPropagation();const i=Number(btn.dataset.focusDraft);openPhotoFocusEditor(state.draftPhotos[i],state.draftPhotoFocuses[i],p=>{state.draftPhotoFocuses[i]=p;state.draftFocusTouched.add(i);state.draftFocusDirty=true;renderPhotoPreview();});}));
@@ -4639,8 +4677,9 @@
         }
       });
       item.addEventListener('dragover', e => {
-        // Empêche la zone d'ajout parente de transformer le curseur en "copie".
-        if (e.dataTransfer?.files?.length) return;
+        // L'import de fichiers reste géré par sa galerie; le tri reste dans sa catégorie.
+        if (Array.from(e.dataTransfer?.types || []).includes('Files') || draggedIndex===null ||
+            photoKind(state.draftPhotoKinds[draggedIndex])!==photoKind(state.draftPhotoKinds[Number(item.dataset.photoItem)])) return;
         e.preventDefault();
         e.stopPropagation();
         item.classList.add('drag-target');
@@ -4655,6 +4694,7 @@
         const to = Number(item.dataset.photoItem);
         const fromText = e.dataTransfer?.getData('text/plain');
         const from = draggedIndex ?? (fromText === '' ? NaN : Number(fromText));
+        if (!Number.isInteger(from) || photoKind(state.draftPhotoKinds[from])!==photoKind(state.draftPhotoKinds[to])) return;
         moveDraftPhoto(from, to);
         renderPhotoPreview();
       });
@@ -4670,12 +4710,12 @@
     // puisse prendre la main.
     let pointerDrag = null;
 
-    const reindexPreviewItems = () => {
-      [...root.querySelectorAll('.preview-item')].forEach((el, index) => {
-        el.dataset.photoItem = String(index);
-        const remove = el.querySelector('[data-remove-photo]');
-        if (remove) remove.dataset.removePhoto = String(index);
-        const kind = el.querySelector('[data-kind-photo]'); if (kind) kind.dataset.kindPhoto = String(index);
+    const reindexPreviewItems = (from,to) => {
+      root.querySelectorAll('.preview-item').forEach(el=>{
+        const index=photoIndexAfterMove(Number(el.dataset.photoItem),from,to);
+        el.dataset.photoItem=String(index);
+        const remove=el.querySelector('[data-remove-photo]');if(remove)remove.dataset.removePhoto=String(index);
+        const kind=el.querySelector('[data-kind-photo]');if(kind)kind.dataset.kindPhoto=String(index);
         const focus=el.querySelector('[data-focus-draft]');if(focus)focus.dataset.focusDraft=String(index);
       });
     };
@@ -4717,7 +4757,7 @@
 
         const underPointer = document.elementFromPoint(e.clientX, e.clientY);
         const target = underPointer?.closest?.('.preview-item');
-        if (!target || !root.contains(target) || target === pointerDrag.item) return;
+        if (!target || !root.contains(target) || target === pointerDrag.item || target.parentElement!==pointerDrag.item.parentElement) return;
 
         const targetIndex = Number(target.dataset.photoItem);
         if (!Number.isInteger(targetIndex) || targetIndex === pointerDrag.index) return;
@@ -4725,7 +4765,7 @@
         moveDraftPhoto(pointerDrag.index, targetIndex);
         if (pointerDrag.index < targetIndex) target.after(pointerDrag.item);
         else target.before(pointerDrag.item);
-        reindexPreviewItems();
+        reindexPreviewItems(pointerDrag.index,targetIndex);
         pointerDrag.index = targetIndex;
         pointerDrag.changed = true;
       });
@@ -4823,6 +4863,7 @@
     await loadData();
     const id = data.id;
     closeSheet();
+    if (movedToAnotherFolder || state.draftPhotosDirty) state.detailPhotoIndex=null;
     setView('watch', id);
     toast(old ? (movedToAnotherFolder ? 'Objet déplacé' : 'Objet modifié') : 'Objet ajouté');
     if (FolioCloud.isSignedIn()) syncNow({silent:true});

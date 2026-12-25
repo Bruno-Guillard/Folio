@@ -308,7 +308,7 @@ const FolioCloud = (() => {
         item_id: itemId,
         storage_path: path,
         sort_order: i,
-        photo_kind: ['purchase','sale'].includes(kinds[i]) ? kinds[i] : 'unknown',
+        photo_kind: kinds[i]==='purchase' ? 'purchase' : 'sale',
         focus_x:focusValue(focuses[i]?.x),focus_y:focusValue(focuses[i]?.y),
         created_at: new Date().toISOString()
       });
