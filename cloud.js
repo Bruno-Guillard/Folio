@@ -280,7 +280,7 @@ const FolioCloud = (() => {
     }
   }
 
-  async function replaceItemPhotos(itemId, blobs) {
+  async function replaceItemPhotos(itemId, blobs, kinds = []) {
     const oldRows = await getPhotoRowsForItem(itemId);
     const userId = requireUserId();
     const uploaded = [];
@@ -300,12 +300,13 @@ const FolioCloud = (() => {
         item_id: itemId,
         storage_path: path,
         sort_order: i,
+        photo_kind: ['purchase','sale'].includes(kinds[i]) ? kinds[i] : 'unknown',
         created_at: new Date().toISOString()
       });
     }
 
     try {
-      await jsonRequest(`/rest/v1/folio_photos?item_id=eq.${encodeURIComponent(itemId)}`, { method: 'DELETE' });
+      // Ne retire les anciennes photos qu’après avoir enregistré les nouvelles.
       if (rows.length) {
         await jsonRequest('/rest/v1/folio_photos', {
           method: 'POST',
@@ -318,12 +319,16 @@ const FolioCloud = (() => {
       throw err;
     }
 
+    if (oldRows.length) {
+      const ids = oldRows.map(r => encodeURIComponent(r.id)).join(',');
+      await jsonRequest(`/rest/v1/folio_photos?id=in.(${ids})`, { method: 'DELETE' });
+    }
     await removeStoragePaths(oldRows.map(r => r.storage_path));
   }
 
   async function saveItemWithPhotos(item) {
     await upsertItem(item);
-    await replaceItemPhotos(item.id, item.photos || []);
+    await replaceItemPhotos(item.id, item.photos || [], item.photoKinds || []);
   }
 
   async function deleteItem(itemId) {
@@ -347,14 +352,41 @@ const FolioCloud = (() => {
     }
   }
 
+  async function appendWorkshopEvents(itemId, events) {
+    if (!events?.length) return;
+    const userId = requireUserId();
+    const rows = events.map(e => ({
+      id: e.id, item_id: itemId, user_id: userId,
+      phase: e.phase, status: e.status || null, notes: e.notes || '',
+      measurements: e.measurements || {}, occurred_at: e.occurredAt,
+      source: e.source === 'chatgpt' ? 'chatgpt' : 'manual'
+    }));
+    await jsonRequest('/rest/v1/folio_workshop_events?on_conflict=id', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
+      body: JSON.stringify(rows)
+    });
+  }
+
+  async function fetchWorkshopEvents() {
+    // Pagination explicite : un journal peut dépasser la limite de lignes REST.
+    const all = [];
+    for (let offset = 0; ; offset += 500) {
+      const rows = await jsonRequest('/rest/v1/folio_workshop_events?select=*&order=occurred_at.asc,created_at.asc,id.asc&limit=500&offset=' + offset);
+      all.push(...(rows || []));
+      if (!rows || rows.length < 500) return all;
+    }
+  }
+
   async function fetchLibrary() {
-    const [folders, items, photos, settings] = await Promise.all([
+    const [folders, items, photos, settings, workshopEvents] = await Promise.all([
       jsonRequest('/rest/v1/folio_folders?select=*&order=sort_order.asc,created_at.asc'),
       jsonRequest('/rest/v1/folio_items?select=*&order=folder_id.asc,sort_order.asc,created_at.asc'),
       jsonRequest('/rest/v1/folio_photos?select=*&order=item_id.asc,sort_order.asc,created_at.asc'),
-      fetchSettings()
+      fetchSettings(),
+      fetchWorkshopEvents()
     ]);
-    return { folders: folders || [], items: items || [], photos: photos || [], settings };
+    return { folders: folders || [], items: items || [], photos: photos || [], settings, workshopEvents };
   }
 
   async function downloadPhoto(path) {
@@ -378,6 +410,7 @@ const FolioCloud = (() => {
     deleteItem,
     deleteFolder,
     fetchLibrary,
+    appendWorkshopEvents,
     downloadPhoto,
     getPhotoRowsForItem
   };
