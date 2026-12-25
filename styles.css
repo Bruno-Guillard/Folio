@@ -2389,7 +2389,7 @@ input[type=checkbox],input[type=radio] {accent-color:var(--accent)}
 /* Original fine snow-dial relief. Transparent monochrome highlights and shadows
    sit over the chosen background; cards, controls and watch images stay solid. */
 body, .theme-preview {
-  background-image:url("./assets/snow-relief.webp");
+  background-image:url("./assets/snow-crystal.webp");
   background-repeat:repeat;
-  background-size:320px 320px;
+  background-size:384px 384px;
 }
