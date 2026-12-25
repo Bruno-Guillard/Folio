@@ -1,8 +1,8 @@
-const CACHE = 'folio-v6-60-unified-headings';
+const CACHE = 'folio-v6-61-accent-ledger';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=6.60',
+  './styles.css?v=6.61',
   './assets/snow-crystal.webp?v=2',
   './assets/saira-expanded-bold-italic.woff',
   './db.js?v=6.47',

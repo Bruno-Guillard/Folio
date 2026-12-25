@@ -2616,3 +2616,34 @@ html[data-folder-images="hidden"] .theme-preview-folder>span {display:none}
     font-size:15px;
   }
 }
+
+
+/* Compact financial panel, with the primary color used as a single visual
+   anchor rather than covering the whole summary. */
+.summary.home-summary {
+  border-color:var(--line);
+  border-color:color-mix(in srgb,var(--accent) 24%,var(--line));
+}
+.home-ledger-primary>.metric:first-child {
+  background:var(--accent);
+  color:var(--on-primary);
+}
+.main:has(.home-summary) .home-ledger-primary>.metric:first-child .metric-label {
+  color:var(--on-primary);
+  opacity:.86;
+}
+.home-ledger-primary>.metric:first-child .metric-value {
+  color:var(--on-primary);
+}
+.home-ledger-primary>.metric:first-child .metric-value.negative {
+  color:var(--folio-loss-on-primary,var(--on-primary));
+}
+.home-ledger-primary>.metric+.metric {
+  border-left:0;
+}
+.main:has(.home-summary) .home-folders-head {
+  margin-top:28px;
+}
+@media(min-width:650px) {
+  .main:has(.home-summary) .home-folders-head {margin-top:33px}
+}
