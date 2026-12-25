@@ -1,11 +1,11 @@
-const CACHE = 'folio-v6-36-calibre-explorer';
+const CACHE = 'folio-v6-37-carnet-atelier';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css',
-  './db.js',
-  './cloud.js',
-  './app.js',
+  './styles.css?v=6.37',
+  './db.js?v=6.37',
+  './cloud.js?v=6.37',
+  './app.js?v=6.37',
   './seiko-calibres.js?v=1',
   './calibre-explorer.js?v=1',
   './manifest.webmanifest',
