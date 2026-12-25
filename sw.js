@@ -1,8 +1,8 @@
-const CACHE = 'folio-v6-58-home-no-treasury-note';
+const CACHE = 'folio-v6-59-compact-ledger';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=6.57',
+  './styles.css?v=6.59',
   './assets/snow-crystal.webp?v=2',
   './assets/saira-expanded-bold-italic.woff',
   './db.js?v=6.47',

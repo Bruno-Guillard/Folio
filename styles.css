@@ -2499,3 +2499,103 @@ html[data-folder-images="hidden"] .theme-preview-folder>span {display:none}
   body:has(.home-summary) .brand {font-size:23px}
   html[data-folder-images="hidden"] .main:has(.home-summary) :is(.folder-card-open,.folder-column-labels) {padding-left:12px}
 }
+
+
+/* Compact dial-like accounting panel. Retain the five original metrics and
+   the editable expenses input, with contrast supplied by the user's palette. */
+.main:has(.home-summary) .home-account-heading {
+  margin:12px 0 6px;
+  font-size:12px;
+  font-weight:600;
+  letter-spacing:.075em;
+}
+.summary.home-summary {
+  border-radius:7px;
+  box-shadow:none;
+  background:var(--surface);
+}
+.home-ledger-primary {
+  background:var(--surface);
+  color:var(--text);
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  padding:0;
+  gap:0;
+}
+.home-ledger-primary>.metric,
+.home-ledger-primary>.metric+.metric {
+  padding:8px 12px 9px;
+  background:var(--surface);
+  color:var(--text);
+}
+.home-ledger-primary>.metric+.metric {
+  border-left:1px solid var(--line);
+}
+.main:has(.home-summary) .home-ledger-primary .metric-label,
+.main:has(.home-summary) .home-ledger-secondary .metric-label {
+  color:var(--muted);
+  font-size:10px;
+  line-height:1.15;
+  font-weight:500;
+  letter-spacing:.045em;
+  margin:0 0 4px;
+  opacity:1;
+}
+.home-ledger-primary .metric-value,
+.home-ledger-primary .treasury-block .metric-value {
+  color:var(--text);
+  font-size:clamp(19px,5.4vw,25px);
+  line-height:1.12;
+  font-weight:650;
+  letter-spacing:-.03em;
+}
+.home-ledger-primary .metric-value.positive,
+.home-ledger-primary .treasury-block .metric-value.positive {
+  color:var(--profit);
+}
+.home-ledger-primary .metric-value.negative,
+.home-ledger-primary .treasury-block .metric-value.negative {
+  color:var(--loss);
+}
+.home-ledger-secondary {
+  padding:7px 12px 8px;
+  gap:9px;
+  border-top:1px solid var(--line);
+  align-items:start;
+}
+.home-ledger-secondary>.metric+.metric {
+  padding-left:9px;
+}
+.home-ledger-secondary .metric-value,
+.home-ledger-secondary .misc-expense-input-wrap input {
+  font-size:clamp(15px,4vw,17px);
+  line-height:1.2;
+  font-weight:600;
+  letter-spacing:-.02em;
+}
+.home-ledger-secondary .misc-expense-input-wrap {
+  background:transparent;
+  border-radius:0;
+  padding:0 2px 2px 0;
+  max-width:110px;
+  min-height:21px;
+  border-bottom:1px solid var(--secondary);
+}
+.home-ledger-secondary .misc-expense-input-wrap:focus-within {
+  border-bottom:1px solid var(--accent);
+  outline:1px solid var(--line);
+  outline-offset:2px;
+}
+@media(min-width:650px) {
+  .main:has(.home-summary) .home-account-heading {margin:15px 0 7px;font-size:13px}
+  .home-ledger-primary>.metric,.home-ledger-primary>.metric+.metric {padding:9px 16px 10px}
+  .home-ledger-primary .metric-value,.home-ledger-primary .treasury-block .metric-value {font-size:27px}
+  .home-ledger-secondary {padding:8px 16px 9px;gap:14px}
+  .home-ledger-secondary>.metric+.metric {padding-left:14px}
+  .home-ledger-secondary .metric-value,.home-ledger-secondary .misc-expense-input-wrap input {font-size:18px}
+  .main:has(.home-summary) .home-ledger-primary .metric-label,.main:has(.home-summary) .home-ledger-secondary .metric-label {font-size:11px}
+}
+@media(max-width:365px) {
+  .home-ledger-primary>.metric,.home-ledger-primary>.metric+.metric {padding-inline:9px}
+  .home-ledger-secondary {padding-inline:9px;gap:6px}
+  .home-ledger-secondary>.metric+.metric {padding-left:6px}
+}
