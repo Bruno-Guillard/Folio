@@ -2599,3 +2599,20 @@ html[data-folder-images="hidden"] .theme-preview-folder>span {display:none}
   .home-ledger-secondary {padding-inline:9px;gap:6px}
   .home-ledger-secondary>.metric+.metric {padding-left:6px}
 }
+
+
+/* Identical hierarchy for the three top-level home sections. */
+.main:has(.home-summary) :is(.home-account-heading,.home-folders-head .section-title,.home-documentation-heading) {
+  font-family:var(--dial-type);
+  font-style:normal;
+  font-weight:700;
+  font-size:14px;
+  line-height:1.2;
+  letter-spacing:.06em;
+  text-transform:uppercase;
+}
+@media(min-width:650px) {
+  .main:has(.home-summary) :is(.home-account-heading,.home-folders-head .section-title,.home-documentation-heading) {
+    font-size:15px;
+  }
+}

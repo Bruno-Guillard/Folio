@@ -1,8 +1,8 @@
-const CACHE = 'folio-v6-59-compact-ledger';
+const CACHE = 'folio-v6-60-unified-headings';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=6.59',
+  './styles.css?v=6.60',
   './assets/snow-crystal.webp?v=2',
   './assets/saira-expanded-bold-italic.woff',
   './db.js?v=6.47',
