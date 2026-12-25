@@ -1,11 +1,11 @@
-const CACHE = 'folio-v6-41-photo-galleries';
+const CACHE = 'folio-v6-42-compact-folders';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=6.41',
-  './db.js?v=6.41',
-  './cloud.js?v=6.41',
-  './app.js?v=6.41',
+  './styles.css?v=6.42',
+  './db.js?v=6.42',
+  './cloud.js?v=6.42',
+  './app.js?v=6.42',
   './seiko-calibres.js?v=1',
   './calibre-explorer.js?v=1',
   './manifest.webmanifest',

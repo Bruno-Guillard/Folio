@@ -2094,12 +2094,34 @@
     if (type === 'history-era') return renderHistoryEraDetail(id);
   }
 
+  function folderRowHtml(f, fw) {
+    const ft = totals(fw);
+    const repair = isRepairFolder(f);
+    const included = folderIncludedInTotals(f);
+    const includeLabel = 'Inclure dans les totaux : ' + f.name;
+    return `
+      <div class="folder-card ${included ? '' : 'excluded-from-totals'} ${repair ? 'repair-folder-card' : ''}">
+        <button type="button" class="folder-card-open" data-folder-id="${esc(f.id)}">
+          <div class="folder-top"><div class="folder-name">${esc(f.name)}</div><span class="folder-count">${fw.length}</span></div>
+          <div class="folder-stats">
+            <div class="stat-row"><span>${repair ? 'Coût' : 'Achat'}</span><strong>${euro(ft.buy)}</strong></div>
+            <div class="stat-row"><span>${repair ? 'Recette' : 'Vente'}</span><strong>${euro(ft.sell)}</strong></div>
+            <div class="stat-row"><span>Bénéfice</span><strong class="${profitClass(ft.profit)}">${euro(ft.profit)}</strong></div>
+          </div>
+        </button>
+        <label class="folder-total-toggle" title="${esc(includeLabel)}">
+          <span>Totaux</span><input type="checkbox" data-folder-total-toggle="${esc(f.id)}" aria-label="${esc(includeLabel)}" ${included ? 'checked' : ''}>
+        </label>
+      </div>`;
+  }
+
   function renderHome() {
     els.subtitle.textContent = `${state.watches.length} objet${state.watches.length > 1 ? 's' : ''}`;
     els.fab.setAttribute('aria-label', 'Ajouter un objet');
+    els.fab.classList.add('hidden');
     const t = totals(watchesIncludedInGeneralTotals());
     let html = homeSummaryHtml(t);
-    html += `<div class="section-head"><div class="section-title">Dossiers</div><button class="text-btn" data-action="new-folder">＋ Nouveau</button></div>`;
+    html += `<div class="section-head home-folders-head"><div class="section-title">Dossiers</div><div class="home-folder-actions"><button type="button" class="text-btn" data-action="new-folder" aria-label="Nouveau dossier">＋ Dossier</button><button type="button" class="text-btn home-add-watch" data-action="new-watch" aria-label="Ajouter une montre">＋ Montre</button></div></div>`;
 
     if (!state.folders.length) {
       html += `<div class="empty"><span class="big">⌁</span>Aucun dossier pour le moment.</div>`;
@@ -2107,23 +2129,7 @@
       html += `<div class="folder-grid">`;
       for (const f of state.folders) {
         const fw = state.watches.filter(w => w.folderId === f.id);
-        const ft = totals(fw);
-        const repair = isRepairFolder(f);
-        html += `
-          <div class="folder-card ${f.includeInTotals === false ? 'excluded-from-totals' : ''} ${repair ? 'repair-folder-card' : ''}">
-            <button class="folder-card-open" data-folder-id="${f.id}">
-              <div class="folder-top"><div class="folder-name">${esc(f.name)}</div><div class="folder-count">${fw.length}</div></div>
-              <div class="folder-stats">
-                <div class="stat-row"><span>${repair ? 'Coût' : 'Achat'}</span><strong>${euro(ft.buy)}</strong></div>
-                <div class="stat-row"><span>${repair ? 'Réparations' : 'Vente'}</span><strong>${euro(ft.sell)}</strong></div>
-                <div class="stat-row"><span>Bénéfice</span><strong class="${profitClass(ft.profit)}">${euro(ft.profit)}</strong></div>
-              </div>
-            </button>
-            <label class="folder-total-toggle">
-              <input type="checkbox" data-folder-total-toggle="${f.id}" ${f.includeInTotals === false ? '' : 'checked'}>
-              <span>Inclure dans les totaux</span>
-            </label>
-          </div>`;
+        html += folderRowHtml(f, fw);
       }
       html += `</div>`;
     }
@@ -4306,6 +4312,7 @@
       });
     });
     document.querySelectorAll('[data-action="new-folder"]').forEach(el => el.addEventListener('click', showNewFolder));
+    document.querySelectorAll('[data-action="new-watch"]').forEach(el => el.addEventListener('click',()=>showWatchForm()));
     document.querySelectorAll('[data-action="open-brands"]').forEach(el => el.addEventListener('click', () => setView('brands')));
     document.querySelectorAll('[data-brand-key]').forEach(el => el.addEventListener('click', () => setView('brand', el.dataset.brandKey)));
     document.querySelectorAll('[data-action="open-studies"]').forEach(el => el.addEventListener('click', () => setView('studies')));
