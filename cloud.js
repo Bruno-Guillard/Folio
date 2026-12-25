@@ -222,6 +222,14 @@ const FolioCloud = (() => {
     });
   }
 
+  async function updateFolderOrder(folderId,order) {
+    if(!Number.isInteger(order))throw new Error('Ordre invalide.');
+    const rows=await jsonRequest('/rest/v1/folio_folders?select=id&id=eq.'+encodeURIComponent(folderId)+'&user_id=eq.'+encodeURIComponent(requireUserId()),{
+      method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({sort_order:order})
+    });
+    return Array.isArray(rows)&&rows.length===1;
+  }
+
   async function upsertItem(item) {
     await jsonRequest('/rest/v1/folio_items?on_conflict=id', {
       method: 'POST',
@@ -413,6 +421,7 @@ const FolioCloud = (() => {
     getSession: () => session,
     getUser: () => session?.user || null,
     upsertFolder,
+    updateFolderOrder,
     upsertItem,
     upsertSettings,
     saveItemWithPhotos,

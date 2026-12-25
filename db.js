@@ -64,8 +64,9 @@ const WatchDB = (() => {
   }
 
   function put(storeName, value) { return tx(storeName, 'readwrite', s => s.put(value)); }
+  function putMany(storeName, values) { return tx(storeName, 'readwrite', s => { for(const value of values)s.put(value); }); }
   function del(storeName, id) { return tx(storeName, 'readwrite', s => s.delete(id)); }
   function clear(storeName) { return tx(storeName, 'readwrite', s => s.clear()); }
 
-  return { open, getAll, get, put, del, clear };
+  return { open, getAll, get, put, putMany, del, clear };
 })();

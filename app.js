@@ -32,6 +32,10 @@
     draftBaseUpdatedAt: null,
     workshopSaving: false,
     suppressWatchClickUntil: 0,
+    suppressFolderClickUntil: 0,
+    folderDragActive:false,
+    folderOrderSaving:false,
+    folderDragCleanup:null,
     syncStatus: 'local',
     syncBusy: false,
     lastSyncError: '',
@@ -1448,10 +1452,10 @@
     }
   }
 
-  async function clearFolderPending(folderId) {
+  async function clearFolderPending(folderId,syncedOrder) {
     const current = await WatchDB.get('folders', folderId);
     if (!current) return;
-    await WatchDB.put('folders', { ...current, pendingSync: false });
+    await WatchDB.put('folders', { ...current, pendingSync:false, folderOrderPending:Number(current.order)===Number(syncedOrder)?false:!!current.folderOrderPending });
   }
 
   async function clearItemPending(itemId, photoRows=null) {
@@ -1517,7 +1521,7 @@
     try {
       setSyncStatus('syncing');
       await FolioCloud.upsertFolder(folder);
-      await clearFolderPending(folder.id);
+      await clearFolderPending(folder.id,folder.order);
       setSyncStatus('synced');
       return true;
     } catch (err) {
@@ -1535,7 +1539,7 @@
       const folder = item.folderId ? await WatchDB.get('folders', item.folderId) : null;
       if (folder?.pendingSync) {
         await FolioCloud.upsertFolder(folder);
-        await clearFolderPending(folder.id);
+        await clearFolderPending(folder.id,folder.order);
       }
       let rows=null;
       if (full) rows=await FolioCloud.saveItemWithPhotos(item);
@@ -1600,11 +1604,19 @@
     if (changed) await loadData();
   }
 
-  async function pushPending() {
+  async function pushPending(remoteFolderIds=null) {
     const folders = await WatchDB.getAll('folders');
     for (const f of folders.filter(x => x.pendingSync)) {
       await FolioCloud.upsertFolder(f);
-      await clearFolderPending(f.id);
+      await clearFolderPending(f.id,f.order);
+    }
+    // A reorder is an isolated PATCH; never rewrite name/accounting flags just
+    // because a folder moved. Unsynced newly created folders use the normal upsert.
+    for(const f of (await WatchDB.getAll('folders')).filter(f=>f.folderOrderPending&&!f.pendingSync)){
+      if(remoteFolderIds && !remoteFolderIds.has(f.id))continue; // deleted remotely; the subsequent pull removes it
+      if(!await FolioCloud.updateFolderOrder(f.id,f.order))throw new Error('L’ordre du dossier n’a pas pu être synchronisé.');
+      const current=await WatchDB.get('folders',f.id);
+      if(current && current.order===f.order)await WatchDB.put('folders',{...current,folderOrderPending:false});
     }
     const watches = await WatchDB.getAll('watches');
     for (const w of watches.filter(x => x.pendingSync)) {
@@ -1739,7 +1751,7 @@
       if (!silent) showLoginSheet();
       return false;
     }
-    if (state.syncBusy || state.workshopSaving) return false;
+    if (state.syncBusy || state.workshopSaving || state.folderDragActive || state.folderOrderSaving) return false;
     state.syncBusy = true;
     setSyncStatus('syncing');
     try {
@@ -1751,12 +1763,12 @@
       const remoteHasData = (remote.folders?.length || 0) + (remote.items?.length || 0) > 0;
       if (remoteHasData) await reconcileLocalFoldersWithRemote(remote);
 
-      if (remoteHasData && defaultFolderNamesOnly()) {
+      if (remoteHasData && defaultFolderNamesOnly() && !state.folders.some(f=>f.folderOrderPending)) {
         // Sur un nouvel appareil, ne pousse pas trois dossiers locaux vides devant une bibliothèque existante.
         await applyRemoteLibrary(remote);
       } else {
         if (!remoteHasData) await markAllPendingFull();
-        await pushPending();
+        await pushPending(remoteHasData ? new Set((remote.folders||[]).map(f=>f.id)) : null);
         remote = await FolioCloud.fetchLibrary();
         if ((remote.folders?.length || 0) + (remote.items?.length || 0) > 0) await applyRemoteLibrary(remote);
       }
@@ -1988,8 +2000,52 @@
     if (sync && FolioCloud.isSignedIn()) await syncFolderRecord(folder,{quiet:true});
   }
 
+  // Legacy sort_order values retain the established workflow order. A reserved
+  // integer range identifies folders explicitly positioned by the user.
+  const MANUAL_FOLDER_ORDER_BASE=1000000;
+  function hasManualFolderOrder(f) {
+    return Number.isInteger(Number(f?.order)) && Number(f.order)>=MANUAL_FOLDER_ORDER_BASE;
+  }
+  function displayFolderOrder(folders) {
+    return folders.slice().sort((a,b)=>{
+      const am=hasManualFolderOrder(a),bm=hasManualFolderOrder(b);
+      if(am!==bm)return am?-1:1;
+      if(am&&bm&&Number(a.order)!==Number(b.order))return Number(a.order)-Number(b.order);
+      return workflowFolderRank(a)-workflowFolderRank(b) || (Number(a.createdAt)||0)-(Number(b.createdAt)||0) || String(a.id).localeCompare(String(b.id));
+    });
+  }
+
+  function folderOrderChanges(folders,orderedIds) {
+    const byId=new Map(folders.map(f=>[String(f.id),f]));
+    if(orderedIds.length!==byId.size || new Set(orderedIds).size!==byId.size || orderedIds.some(id=>!byId.has(id)))return null;
+    if(displayFolderOrder(folders).every((f,i)=>String(f.id)===orderedIds[i]))return [];
+    return orderedIds.map((id,i)=>({...byId.get(id),order:MANUAL_FOLDER_ORDER_BASE+i,folderOrderPending:true}))
+      .filter(f=>Number(byId.get(String(f.id)).order)!==f.order);
+  }
+
+  async function persistFolderOrder(orderedIds) {
+    if(state.syncBusy || state.workshopSaving || state.folderOrderSaving || state.syncStatus==='syncing'){
+      toast('Synchronisation en cours. Réessaie dans quelques instants.');return false;
+    }
+    state.folderOrderSaving=true;
+    let saved=false;
+    try{
+      const folders=await WatchDB.getAll('folders');
+      const changed=folderOrderChanges(folders,orderedIds);
+      if(changed===null){toast('Les dossiers ont changé. Réessaie.');return false;}
+      if(!changed.length)return false;
+      await WatchDB.putMany('folders',changed);
+      await loadData();
+      saved=true;
+    }catch(err){
+      console.error(err);toast('Impossible d’enregistrer cet ordre.');
+    }finally{state.folderOrderSaving=false;}
+    if(saved&&FolioCloud.isSignedIn())syncNow({silent:true});
+    return saved;
+  }
+
   async function loadData() {
-    state.folders = (await WatchDB.getAll('folders')).sort((a,b) => workflowFolderRank(a)-workflowFolderRank(b) || a.createdAt - b.createdAt);
+    state.folders = displayFolderOrder(await WatchDB.getAll('folders'));
     state.watches = (await WatchDB.getAll('watches')).sort((a,b) => b.createdAt - a.createdAt);
     const settings = await WatchDB.get('settings', 'main');
     state.miscExpenses = Number(settings?.miscExpenses) || 0;
@@ -2078,6 +2134,8 @@
   }
 
   function render() {
+    state.folderDragCleanup?.();
+    state.folderDragCleanup=null;
     cleanupObjectUrls();
     const { type, id } = state.view;
     els.backBtn.classList.toggle('hidden', type === 'home');
@@ -2100,8 +2158,8 @@
     const included = folderIncludedInTotals(f);
     const includeLabel = 'Inclure dans les totaux : ' + f.name;
     return `
-      <div class="folder-card ${included ? '' : 'excluded-from-totals'} ${repair ? 'repair-folder-card' : ''}">
-        <button type="button" class="folder-card-open" data-folder-id="${esc(f.id)}">
+      <div class="folder-card ${included ? '' : 'excluded-from-totals'} ${repair ? 'repair-folder-card' : ''}" data-folder-row="${esc(f.id)}">
+        <button type="button" class="folder-card-open" data-folder-id="${esc(f.id)}" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" title="Appui prolongé puis glisser pour réorganiser">
           <div class="folder-top"><div class="folder-name">${esc(f.name)}</div><span class="folder-count">${fw.length}</span></div>
           <div class="folder-stats">
             <div class="stat-row"><span>${repair ? 'Coût' : 'Achat'}</span><strong>${euro(ft.buy)}</strong></div>
@@ -2115,6 +2173,145 @@
       </div>`;
   }
 
+  function bindFolderSorting() {
+    const root=document.querySelector?.('[data-folder-grid]');
+    if(!root)return;
+    const cards=()=>Array.from(root.querySelectorAll('[data-folder-row]'));
+    const ids=()=>cards().map(el=>el.dataset.folderRow);
+    const cardOf=target=>target?.closest?.('.folder-card-open')?.closest('[data-folder-row]');
+    let gesture=null, timer=null, scrollFrame=0;
+
+    function clearTimer(){if(timer!==null){clearTimeout(timer);timer=null;}}
+    function restoreOrder(order){
+      const byId=new Map(cards().map(el=>[el.dataset.folderRow,el]));
+      order.forEach(id=>{const el=byId.get(id);if(el)root.appendChild(el);});
+    }
+    function stop(restore=false){
+      clearTimer();
+      if(scrollFrame){cancelAnimationFrame(scrollFrame);scrollFrame=0;}
+      const g=gesture;gesture=null;
+      if(!g)return;
+      if(g.active&&restore)restoreOrder(g.original);
+      g.card.classList.remove('is-folder-dragging');
+      root.classList.remove('is-folder-sorting');
+      state.folderDragActive=false;
+      if(g.active)state.suppressFolderClickUntil=Date.now()+550;
+      if(g.type==='mouse'&&g.active)try{root.releasePointerCapture(g.id);}catch(_){}
+    }
+    state.folderDragCleanup=()=>stop(true);
+    function start(card,id,type,x,y,button){
+      if(gesture || state.folderOrderSaving)return;
+      gesture={card,button,id,type,startX:x,startY:y,y,active:false,original:ids()};
+      timer=setTimeout(()=>activate(),350);
+    }
+    function activate(){
+      clearTimer();
+      const g=gesture;
+      if(!g || !root.isConnected)return stop();
+      if(state.syncBusy || state.workshopSaving || state.folderOrderSaving || state.syncStatus==='syncing'){
+        state.suppressFolderClickUntil=Date.now()+450;
+        toast('Synchronisation en cours. Réessaie dans quelques instants.');
+        return stop();
+      }
+      g.active=true;
+      state.folderDragActive=true;
+      root.classList.add('is-folder-sorting');
+      g.card.classList.add('is-folder-dragging');
+      // Capture on the stationary grid, not the card that is moved in the DOM.
+      if(g.type==='mouse')try{root.setPointerCapture(g.id);}catch(_){}
+      if(g.type==='touch')try{navigator.vibrate?.(18);}catch(_){}
+    }
+    function moveAt(y){
+      const g=gesture;if(!g?.active)return;
+      g.y=y;
+      // Cross a neighbour's centre before swapping. Use live DOM bounds.
+      const others=cards().filter(el=>el!==g.card);
+      const before=others.find(el=>{const r=el.getBoundingClientRect();return y<r.top+r.height/2;})||null;
+      if(g.card.nextElementSibling!==before)root.insertBefore(g.card,before);
+    }
+    function autoScroll(){
+      scrollFrame=0;
+      const g=gesture;if(!g?.active)return;
+      const top=Math.max(85,document.querySelector('.topbar')?.getBoundingClientRect().bottom||0);
+      const bottom=window.innerHeight;
+      const delta=g.y<top+28?-Math.min(14,(top+28-g.y)/3):g.y>bottom-45?Math.min(14,(g.y-(bottom-45))/3):0;
+      if(!delta)return;
+      const old=window.scrollY;
+      window.scrollBy(0,delta);
+      moveAt(g.y);
+      if(window.scrollY!==old)scrollFrame=requestAnimationFrame(autoScroll);
+    }
+    function scheduleScroll(){if(!scrollFrame)scrollFrame=requestAnimationFrame(autoScroll);}
+    async function commit(order,original,focusId=null){
+      if(order.every((id,i)=>id===original[i]))return;
+      const saved=await persistFolderOrder(order);
+      if(state.view.type==='home'){
+        render();
+        if(focusId){
+          Array.from(document.querySelectorAll('.folder-card-open')).find(btn=>btn.dataset.folderId===focusId)?.focus({preventScroll:true});
+        }
+      }
+      if(saved)toast('Ordre des dossiers enregistré');
+    }
+    function finish(cancelled=false){
+      const g=gesture;if(!g)return;
+      const order=ids(),active=g.active,original=g.original;
+      stop(cancelled);
+      if(active&&!cancelled)commit(order,original);
+    }
+
+    root.addEventListener('pointerdown',e=>{
+      if(e.pointerType!=='mouse'||e.button!==0)return;
+      const card=cardOf(e.target);if(!card)return;
+      const button=card.querySelector('.folder-card-open');
+      start(card,e.pointerId,'mouse',e.clientX,e.clientY,button);
+    });
+    root.addEventListener('pointermove',e=>{
+      const g=gesture;if(!g||g.type!=='mouse'||g.id!==e.pointerId)return;
+      if(!g.active&&Math.abs(e.clientY-g.startY)>6)activate();
+      else if(!g.active&&Math.abs(e.clientX-g.startX)>12)return stop();
+      if(gesture?.active){e.preventDefault();moveAt(e.clientY);scheduleScroll();}
+    });
+    root.addEventListener('pointerup',e=>{if(gesture?.type==='mouse'&&gesture.id===e.pointerId){if(gesture.active)e.preventDefault();finish();}});
+    root.addEventListener('pointercancel',e=>{if(gesture?.type==='mouse'&&gesture.id===e.pointerId)finish(true);});
+    root.addEventListener('pointerleave',()=>{if(gesture?.type==='mouse'&&!gesture.active)stop();});
+    root.addEventListener('lostpointercapture',e=>{if(gesture?.type==='mouse'&&gesture.id===e.pointerId)finish(true);});
+
+    root.addEventListener('touchstart',e=>{
+      if(e.touches.length!==1){if(gesture?.type==='touch')finish(true);return;}
+      const card=cardOf(e.target);if(!card)return;
+      const t=e.changedTouches[0];if(!t)return;
+      start(card,t.identifier,'touch',t.clientX,t.clientY,card.querySelector('.folder-card-open'));
+    },{passive:true});
+    root.addEventListener('touchmove',e=>{
+      const g=gesture;if(!g||g.type!=='touch')return;
+      const t=Array.from(e.touches).find(x=>x.identifier===g.id);if(!t)return;
+      if(!g.active){
+        if(Math.hypot(t.clientX-g.startX,t.clientY-g.startY)>10)stop();
+        return;
+      }
+      if(e.cancelable)e.preventDefault();
+      moveAt(t.clientY);scheduleScroll();
+    },{passive:false});
+    root.addEventListener('touchend',e=>{
+      if(gesture?.type!=='touch'||!Array.from(e.changedTouches).some(t=>t.identifier===gesture.id))return;
+      if(gesture.active&&e.cancelable)e.preventDefault();
+      finish();
+    },{passive:false});
+    root.addEventListener('touchcancel',()=>{if(gesture?.type==='touch')finish(true);});
+    root.addEventListener('contextmenu',e=>{if(gesture?.type==='touch'||state.folderDragActive)e.preventDefault();});
+    root.addEventListener('keydown',e=>{
+      if(!e.altKey||!['ArrowUp','ArrowDown'].includes(e.key))return;
+      const card=cardOf(e.target);if(!card||gesture)return;
+      const original=ids(),order=original.slice(),id=card.dataset.folderRow;
+      const from=order.indexOf(id),to=from+(e.key==='ArrowUp'?-1:1);
+      e.preventDefault();
+      if(to<0||to>=order.length)return;
+      [order[from],order[to]]=[order[to],order[from]];
+      commit(order,original,id);
+    });
+  }
+
   function renderHome() {
     els.subtitle.textContent = `${state.watches.length} objet${state.watches.length > 1 ? 's' : ''}`;
     els.fab.setAttribute('aria-label', 'Ajouter un objet');
@@ -2126,7 +2323,7 @@
     if (!state.folders.length) {
       html += `<div class="empty"><span class="big">⌁</span>Aucun dossier pour le moment.</div>`;
     } else {
-      html += `<div class="folder-grid">`;
+      html += `<div class="folder-grid" data-folder-grid>`;
       for (const f of state.folders) {
         const fw = state.watches.filter(w => w.folderId === f.id);
         html += folderRowHtml(f, fw);
@@ -2170,6 +2367,7 @@
 
     els.main.innerHTML = html;
     bindCommon();
+    bindFolderSorting();
   }
 
 
@@ -4293,7 +4491,10 @@
   function bindCommon() {
     bindFocusedImages(els.main);
     document.querySelectorAll('[data-action="focus-photo"]').forEach(el=>el.addEventListener('click',()=>showDetailPhotoFocus(state.view.id)));
-    document.querySelectorAll('[data-folder-id]').forEach(el => el.addEventListener('click', () => setView('folder', el.dataset.folderId)));
+    document.querySelectorAll('[data-folder-id]').forEach(el => el.addEventListener('click', () => {
+      if(Date.now()<state.suppressFolderClickUntil || state.folderDragActive || state.folderOrderSaving)return;
+      setView('folder', el.dataset.folderId);
+    }));
     document.querySelectorAll('[data-folder-total-toggle]').forEach(el => el.addEventListener('change', async e => {
       e.stopPropagation();
       await setFolderIncludedInTotals(el.dataset.folderTotalToggle, el.checked);
