@@ -36,6 +36,7 @@
     folderDragActive:false,
     folderOrderSaving:false,
     folderAppearanceSaving:false,
+    folderImagesVisible:false,
     theme:null,
     themePreviewActive:false,
     themeSaving:false,
@@ -98,6 +99,17 @@
     const root=document.documentElement;
     if(!root?.style)return;
     for(const [k,v] of Object.entries(themeTokens(theme)))root.style.setProperty(k,v);
+  }
+  // A display-only choice: keep every existing folder image, even when hidden.
+  // Stored per device, independently of the synchronized library and palette.
+  const FOLDER_IMAGES_KEY='folio.folder-images.visible';
+  function readFolderImagesVisible(){
+    try{return localStorage.getItem(FOLDER_IMAGES_KEY)==='1';}catch(_){return false;}
+  }
+  function setFolderImagesVisible(visible,persist=true){
+    state.folderImagesVisible=visible===true;
+    document.documentElement?.setAttribute?.('data-folder-images',state.folderImagesVisible?'shown':'hidden');
+    if(persist)try{localStorage.setItem(FOLDER_IMAGES_KEY,state.folderImagesVisible?'1':'0');}catch(_){}
   }
   const normalizeFolderName = (name='') => String(name)
     .normalize('NFD')
@@ -5460,6 +5472,7 @@
       <div class="sheet-list">
         <button class="sheet-action" data-menu="sync"><strong>${connected ? 'Synchroniser Folio' : 'Activer la synchronisation'}</strong><small>${connected ? 'Récupère les changements faits sur le Mac ou le téléphone.' : 'Connecte cette installation à ta bibliothèque privée.'}</small></button>
         <button class="sheet-action" data-menu="theme"><strong>Couleurs de Folio</strong><small>Fond, couleur principale, secondaire et déficits</small></button>
+        <button class="sheet-action" data-menu="folder-images"><strong>${state.folderImagesVisible?'Masquer':'Afficher'} les images des dossiers</strong><small>Présentation de l’accueil sur cet appareil</small></button>
         <button class="sheet-action" data-menu="export"><strong>Sauvegarde et exports</strong><small>Copie complète, archive consultable hors ligne, tableau CSV.</small></button>
         <button class="sheet-action" data-menu="import">Importer sur cet appareil</button>
         <button class="sheet-action" data-menu="new-folder">Créer un dossier</button>
@@ -5469,6 +5482,10 @@
       </div>`);
     els.sheetContent.querySelector('[data-menu="sync"]').addEventListener('click', showSyncMenu);
     els.sheetContent.querySelector('[data-menu="theme"]').addEventListener('click',showThemeEditor);
+    els.sheetContent.querySelector('[data-menu="folder-images"]').addEventListener('click',()=>{
+      setFolderImagesVisible(!state.folderImagesVisible);
+      closeSheet();
+    });
     els.sheetContent.querySelector('[data-menu="export"]').addEventListener('click', showExportMenu);
     els.sheetContent.querySelector('[data-menu="import"]').addEventListener('click', () => { closeSheet(); els.backupFile.click(); });
     els.sheetContent.querySelector('[data-menu="new-folder"]').addEventListener('click', showNewFolder);
@@ -5931,6 +5948,8 @@
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(console.error));
   }
+
+  setFolderImagesVisible(readFolderImagesVisible(),false);
 
   (async () => {
     await WatchDB.open();

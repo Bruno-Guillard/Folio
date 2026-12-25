@@ -1,12 +1,12 @@
-const CACHE = 'folio-v6-53-folder-cover';
+const CACHE = 'folio-v6-54-dial-type';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=6.53',
+  './styles.css?v=6.54',
   './assets/snow-crystal.webp?v=2',
   './db.js?v=6.47',
   './cloud.js?v=6.50',
-  './app.js?v=6.50',
+  './app.js?v=6.54',
   './folio-export.js?v=3',
   './seiko-calibres.js?v=1',
   './calibre-explorer.js?v=1',

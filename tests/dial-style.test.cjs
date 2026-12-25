@@ -1,0 +1,30 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const app=fs.readFileSync(__dirname+'/../app.js','utf8');
+const css=fs.readFileSync(__dirname+'/../styles.css','utf8');
+const code=app.slice(0,app.indexOf("  els.backBtn.addEventListener('click'"))+
+  '\n globalThis.test={state,readFolderImagesVisible,setFolderImagesVisible,folderRowHtml};\n})();';
+const store=new Map(),attributes=new Map();
+const ctx={document:{getElementById:()=>({}),documentElement:{setAttribute:(k,v)=>attributes.set(k,v)}},
+ localStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)},console,Blob,Date,Map,Set,Math,URL,crypto,setTimeout,clearTimeout};
+vm.createContext(ctx);vm.runInContext(code,ctx);
+const t=ctx.test;
+const image='data:image/jpeg;base64,/9j/2Q==';
+const folder={id:'a',name:'À réparer',appearance:{image,color:'#346645'}};
+t.state.folders=[folder];
+assert.equal(t.readFolderImagesVisible(),false);
+t.setFolderImagesVisible(false,false);
+assert.equal(attributes.get('data-folder-images'),'hidden');
+assert.equal(store.size,0);
+assert.match(t.folderRowHtml(folder,[]),/data:image\/jpeg;base64/);
+assert.match(t.folderRowHtml(folder,[]),/class="folder-name">À réparer</);
+t.setFolderImagesVisible(true);
+assert.equal(attributes.get('data-folder-images'),'shown');
+assert.equal(t.readFolderImagesVisible(),true);
+assert.equal(folder.appearance.image,image);
+assert.equal(folder.name,'À réparer');
+t.setFolderImagesVisible(false);
+assert.equal(t.readFolderImagesVisible(),false);
+assert.match(css,/\.folder-name,[\s\S]+text-transform:uppercase;\s*font-style:italic;\s*font-weight:700/);
+assert.match(css,/html\[data-folder-images="hidden"\][^\n]+\.folder-avatar-button \{display:none\}/);
+assert.match(css,/html\[data-folder-images="hidden"\][^\n]+grid-template-columns|minmax\(0,1fr\) var\(--folder-toggle-width\)/);
+console.log('OK: typographie par CSS, noms et images conservés, mode sans images réversible sur cet appareil.');

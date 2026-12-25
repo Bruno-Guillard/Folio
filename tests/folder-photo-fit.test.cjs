@@ -24,7 +24,7 @@ for(const [width,sidePadding,avatar,toggle,trackSum,gap,padding] of [
   assert(width-sidePadding-2-avatar-toggle>=trackSum+gap+padding,'No room for totals at '+width+'px');
 }
 const index=fs.readFileSync(__dirname+'/../index.html','utf8'),sw=fs.readFileSync(__dirname+'/../sw.js','utf8');
-assert.match(index,/styles\.css\?v=6\.53/);
-assert.match(sw,/styles\.css\?v=6\.53/);
+const styleVersion=index.match(/styles\.css\?v=[0-9.]+/)?.[0];
+assert(styleVersion);assert(sw.includes(styleVersion));
 assert.match(css,/snow-crystal\.webp\?v=2/);assert.match(sw,/snow-crystal\.webp\?v=2/);
 console.log('OK: recadrage centré, cadre étiré, place des colonnes à 320–761px et cache de texture versionné.');
