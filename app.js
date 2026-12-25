@@ -21,6 +21,10 @@
     objectUrls: new Set(),
     editingWatchId: null,
     draftPhotos: [],
+    draftPhotoKinds: [],
+    draftPhotosDirty: false,
+    draftBaseUpdatedAt: null,
+    workshopSaving: false,
     suppressWatchClickUntil: 0,
     syncStatus: 'local',
     syncBusy: false,
@@ -51,6 +55,40 @@
     const key = normalizeFolderName(folder?.name);
     return key === 'vendu' || key === 'vendus';
   };
+
+  const workshopFolderNames = new Set(['a reparer','a preparer','a receptionner','atelier','en reparation']);
+  const isWorkshopFolder = f => workshopFolderNames.has(normalizeFolderName(f?.name));
+  const photoKind = k => ['purchase','sale'].includes(k) ? k : 'unknown';
+  const photoKindLabel = k => ({purchase:'Achat',sale:'Vente',unknown:'Non classée'}[photoKind(k)]);
+  const WORKSHOP_STATES = {
+    to_check: ['À contrôler','neutral'],
+    to_repair: ['À réparer','red'],
+    in_progress: ['En réparation','amber'],
+    ready: ['Prête à vendre','green'],
+    unrecorded: ['État non renseigné','neutral']
+  };
+  const WORKSHOP_PHASES = { reception:'Réception', intervention:'Intervention', final:'État pour la vente', status:'Changement d’état' };
+
+  function workshopEvents(w) {
+    return (Array.isArray(w?.workshopEvents) ? w.workshopEvents : [])
+      .filter(e => e && e.id && WORKSHOP_PHASES[e.phase])
+      .slice().sort((a,b) => (Date.parse(a.occurredAt)||0)-(Date.parse(b.occurredAt)||0) || (Date.parse(a.createdAt)||0)-(Date.parse(b.createdAt)||0) || String(a.id).localeCompare(String(b.id)));
+  }
+  function workshopStatus(w, folder = state.folders.find(f => f.id === w?.folderId)) {
+    const event = workshopEvents(w).slice().reverse().find(e => WORKSHOP_STATES[e.status] && e.status !== 'unrecorded');
+    return event?.status || (isWorkshopFolder(folder) ? (normalizeFolderName(folder.name)==='a reparer' ? 'to_repair' : 'to_check') : 'unrecorded');
+  }
+  function workshopBadge(w, folder) {
+    const [label, tone] = WORKSHOP_STATES[workshopStatus(w, folder)];
+    return '<span class="atelier-badge atelier-' + tone + '"><span class="atelier-dot"></span>' + esc(label) + '</span>';
+  }
+  function orderedWatchPhotos(w, folder = state.folders.find(f => f.id === w?.folderId)) {
+    const prefer = isWorkshopFolder(folder) ? 'purchase' : 'sale';
+    const fallback = prefer === 'purchase' ? 'sale' : 'purchase';
+    const score = kind => kind === prefer ? 0 : kind === 'unknown' ? 1 : kind === fallback ? 2 : 3;
+    return (Array.isArray(w?.photos) ? w.photos : []).map((blob,index) => ({blob,index,kind:photoKind(w.photoKinds?.[index])}))
+      .sort((a,b) => score(a.kind)-score(b.kind) || a.index-b.index);
+  }
 
   const repairFolderForItem = item => state.folders.find(f => f.id === item?.folderId && isRepairFolder(f)) || null;
   const isRepairItem = item => !!repairFolderForItem(item);
@@ -1314,8 +1352,8 @@
 
   function defaultFolderNamesOnly() {
     if (state.watches.length) return false;
-    if (!state.folders.length || state.folders.length > 4) return false;
-    const allowed = new Set(['en vente', 'vendus', 'collection', 'reparation', 'reparations']);
+    if (!state.folders.length || state.folders.length > 5) return false;
+    const allowed = new Set(['en vente', 'vendus', 'collection', 'reparation', 'reparations', 'a reparer']);
     return state.folders.every(f => allowed.has(normalizeFolderName(f.name)));
   }
 
@@ -1429,7 +1467,7 @@
     const folders = await WatchDB.getAll('folders');
     const watches = await WatchDB.getAll('watches');
     for (const f of folders) await WatchDB.put('folders', { ...f, pendingSync: true });
-    for (const w of watches) await WatchDB.put('watches', { ...w, pendingSync: 'full' });
+    for (const w of watches) await WatchDB.put('watches', { ...w, pendingSync: 'full', workshopEvents: workshopEvents(w).map(e => ({ ...e, pending:true })) });
     const settings = await WatchDB.get('settings', 'main');
     if (settings) await WatchDB.put('settings', { ...settings, pendingSync: true });
   }
@@ -1486,6 +1524,11 @@
       else await FolioCloud.saveItemWithPhotos(w);
       await clearItemPending(w.id);
     }
+    // Les événements sont append-only ; un identifiant stable rend les retries idempotents.
+    for (const w of watches) {
+      const pending = workshopEvents(w).filter(e => e.pending);
+      if (pending.length) await FolioCloud.appendWorkshopEvents(w.id, pending);
+    }
     const settings = await WatchDB.get('settings', 'main');
     if (settings?.pendingSync) {
       await FolioCloud.upsertSettings(settings);
@@ -1514,6 +1557,11 @@
 
   async function applyRemoteLibrary(remote) {
     const existing = new Map((await WatchDB.getAll('watches')).map(w => [w.id, w]));
+    const eventsByItem = new Map();
+    for (const row of remote.workshopEvents || []) {
+      if (!eventsByItem.has(row.item_id)) eventsByItem.set(row.item_id, []);
+      eventsByItem.get(row.item_id).push({ id:row.id, phase:row.phase, status:row.status, notes:row.notes || '', measurements:row.measurements || {}, occurredAt:row.occurred_at, createdAt:row.created_at, source:row.source, pending:false });
+    }
     const photosByItem = new Map();
     for (const row of remote.photos || []) {
       if (!photosByItem.has(row.item_id)) photosByItem.set(row.item_id, []);
@@ -1526,6 +1574,7 @@
       const old = existing.get(row.id);
       const updatedAt = remoteTime(row.updated_at);
       let photos = null;
+      let kinds = rows.map(r => photoKind(r.photo_kind));
       if (old && !old.pendingSync && Math.abs((Number(old.updatedAt) || 0) - updatedAt) < 1000 && (old.photos || []).length === rows.length) {
         photos = old.photos || [];
       } else {
@@ -1534,8 +1583,11 @@
         } catch (err) {
           console.warn('Folio: certaines photos n’ont pas pu être téléchargées', err);
           photos = old?.photos || [];
+          kinds = (old?.photoKinds || []).map(photoKind);
         }
       }
+      const events = new Map((eventsByItem.get(row.id) || []).map(e => [e.id,e]));
+      for (const e of workshopEvents(old).filter(e => e.pending)) if (!events.has(e.id)) events.set(e.id,e);
       return {
         id: row.id,
         folderId: row.folder_id,
@@ -1549,6 +1601,8 @@
         fees: row.fees === null ? 0 : Number(row.fees),
         order: Number(row.sort_order) || 0,
         photos,
+        photoKinds: kinds,
+        workshopEvents: [...events.values()],
         createdAt: remoteTime(row.created_at),
         updatedAt,
         pendingSync: false
@@ -1586,7 +1640,7 @@
       if (!silent) showLoginSheet();
       return false;
     }
-    if (state.syncBusy) return false;
+    if (state.syncBusy || state.workshopSaving) return false;
     state.syncBusy = true;
     setSyncStatus('syncing');
     try {
@@ -1616,6 +1670,7 @@
 
       // Les bibliothèques créées avant V6.4 reçoivent automatiquement le dossier Réparation.
       await ensureRepairFolder({ sync:true });
+      await ensureWorkshopFolder({ sync:true });
       await loadData();
 
       setSyncStatus('synced');
@@ -1781,7 +1836,7 @@
     const folders = await WatchDB.getAll('folders');
     if (folders.length) return;
     const now = Date.now();
-    const defaults = ['En vente', 'Vendus', 'Collection', 'Réparation'];
+    const defaults = ['À réparer', 'En vente', 'Vendus', 'Collection', 'Réparation'];
     for (let i = 0; i < defaults.length; i++) {
       await WatchDB.put('folders', {
         id: newUuid(),
@@ -1813,6 +1868,15 @@
     await WatchDB.put('folders', folder);
     if (sync && FolioCloud.isSignedIn()) await syncFolderRecord(folder, { quiet:true });
     return folder;
+  }
+
+  async function ensureWorkshopFolder({ sync=true } = {}) {
+    const folders = await WatchDB.getAll('folders');
+    if (folders.some(f => normalizeFolderName(f.name) === 'a reparer')) return;
+    const now = Date.now();
+    const folder = { id:newUuid(), name:'À réparer', order:folders.length, includeInTotals:true, createdAt:now, updatedAt:now, pendingSync:true };
+    await WatchDB.put('folders', folder);
+    if (sync && FolioCloud.isSignedIn()) await syncFolderRecord(folder, { quiet:true });
   }
 
   async function loadData() {
@@ -3409,7 +3473,7 @@
 
   function watchCardHtml(w) {
     const p = watchProfit(w);
-    const first = Array.isArray(w.photos) && w.photos.length ? w.photos[0] : null;
+    const first = orderedWatchPhotos(w)[0]?.blob || null;
     const photo = first ? `<img class="watch-photo" src="${blobUrl(first)}" alt="${esc(w.name)}">` : `<div class="photo-placeholder">⌚</div>`;
     return `
       <div class="watch-card" data-watch-id="${w.id}" draggable="true" role="button" tabindex="0" aria-label="Ouvrir ${esc(w.name || 'Sans nom')}">
@@ -3417,6 +3481,7 @@
         ${photo}
         <div class="watch-body">
           <div class="watch-name">${esc(w.name || 'Sans nom')}</div>
+          ${workshopBadge(w)}
           <div class="watch-money">
             <div><span>Achat</span><strong>${euro(w.buyPrice)}</strong></div>
             <div><span>Vente</span><strong>${num(w.sellPrice) === null ? '—' : euro(w.sellPrice)}</strong></div>
@@ -3607,7 +3672,7 @@
     } else {
       html += `<div class="study-list">`;
       watches.forEach((w, i) => {
-        const first = Array.isArray(w.photos) && w.photos.length ? blobUrl(w.photos[0]) : null;
+        const first = blobUrl(orderedWatchPhotos(w)[0]?.blob);
         const done = studyHasContent(w.study);
         html += `
           <button class="study-card" data-study-id="${w.id}">
@@ -3653,7 +3718,7 @@
     if (!studyHasContent(w.study) || !studyCategory(w)) return setView('studies');
     els.subtitle.textContent = 'Étude';
     els.fab.classList.add('hidden');
-    const photos = Array.isArray(w.photos) ? w.photos : [];
+    const photos = orderedWatchPhotos(w).map(p=>p.blob);
     const urls = photos.map(blobUrl).filter(Boolean);
     const st = (w.study && typeof w.study === 'object') ? w.study : {};
     const done = studyHasContent(st);
@@ -3750,13 +3815,107 @@
       fields.forEach(([key]) => { nextStudy[key] = els.sheetContent.querySelector(`#study_${key}`).value.trim(); });
       const current = await WatchDB.get('watches', w.id);
       if (!current) return alert('Cette montre n’est plus disponible localement. Resynchronise Folio.');
-      const next = { ...current, study: nextStudy, updatedAt: Date.now(), pendingSync: true };
+      const full = current.pendingSync === 'full' || current.pendingSync === true;
+      const next = { ...current, study: { ...(current.study || {}), ...nextStudy }, updatedAt: Date.now(), pendingSync: full ? 'full' : 'meta' };
       await WatchDB.put('watches', next);
       await loadData();
       closeSheet();
       setView('study', next.id);
       toast('Étude enregistrée');
-      syncItemRecord(next, { full:false, quiet:true }).then(loadData).catch(console.error);
+      syncItemRecord(next, { full, quiet:true }).then(loadData).catch(console.error);
+    });
+  }
+
+
+  function atelierDate(iso) {
+    const d = new Date(iso);
+    return Number.isFinite(d.getTime()) ? d.toLocaleDateString('fr-FR', {day:'2-digit',month:'short',year:'numeric'}) + ' · ' + d.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}) : 'Date non renseignée';
+  }
+
+  function atelierMeasurementsHtml(m = {}) {
+    const blocks = [];
+    for (const [pos, values] of Object.entries(m.positions || {})) {
+      if (!values || typeof values !== 'object') continue;
+      const bits = [];
+      if (typeof values.rate === 'number') bits.push((values.rate>0?'+':'') + values.rate + ' s/j');
+      if (typeof values.amplitude === 'number') bits.push(values.amplitude + '°');
+      if (typeof values.beat_error === 'number') bits.push(values.beat_error.toLocaleString('fr-FR') + ' ms BE');
+      if (bits.length) blocks.push('<div class="atelier-measure"><span>'+esc(pos)+'</span><strong>'+esc(bits.join(' · '))+'</strong></div>');
+    }
+    if (typeof m.lift_angle === 'number') blocks.push('<div class="atelier-measure"><span>Angle de levée</span><strong>'+esc(m.lift_angle)+'°</strong></div>');
+    if (typeof m.rdm_hours === 'number') blocks.push('<div class="atelier-measure"><span>Réserve de marche</span><strong>'+esc(m.rdm_hours.toLocaleString('fr-FR'))+' h</strong></div>');
+    return blocks.length ? '<div class="atelier-measures">'+blocks.join('')+'</div>' : '';
+  }
+
+  function workshopHtml(w) {
+    const events = workshopEvents(w);
+    const sections = Object.entries(WORKSHOP_PHASES).map(([phase,label]) => {
+      const entries = events.filter(e=>e.phase===phase);
+      if (!entries.length && phase==='status') return '';
+      return '<div class="atelier-phase"><h3>'+esc(label)+'</h3>'+ (entries.length ? entries.map(e => {
+        const stateLabel = WORKSHOP_STATES[e.status]?.[0];
+        return '<article class="atelier-event"><div class="atelier-event-meta">'+esc(atelierDate(e.occurredAt))+' · '+(e.source==='chatgpt'?'ChatGPT':'Atelier')+(e.pending?' · À synchroniser':'')+'</div>'+
+          (stateLabel ? '<div class="atelier-event-state">'+esc(stateLabel)+'</div>':'')+
+          (e.notes ? '<div class="atelier-notes">'+esc(e.notes)+'</div>' : '')+
+          atelierMeasurementsHtml(e.measurements || {})+'</article>';
+      }).join('') : '<div class="atelier-empty">À renseigner</div>') + '</div>';
+    }).join('');
+    return '<section class="atelier-section"><div class="atelier-heading"><h2>Carnet d’atelier</h2>'+workshopBadge(w)+'</div>'+
+      '<div class="atelier-timeline">'+sections+'</div><button class="btn secondary atelier-add" data-action="workshop-add">＋ Ajouter un suivi</button></section>';
+  }
+
+  function showWorkshopForm(watchId) {
+    const w = state.watches.find(x=>x.id===watchId);
+    if (!w) return;
+    const existing = workshopEvents(w);
+    const defaultPhase = existing.some(e=>e.phase==='reception') ? 'intervention' : 'reception';
+    const localNow = new Date(Date.now() - new Date().getTimezoneOffset()*60000).toISOString().slice(0,16);
+    const numberField = (id, label, min='', max='', step='0.1') => '<div class="field"><label for="'+id+'">'+esc(label)+'</label><input id="'+id+'" type="number" inputmode="decimal" step="'+step+'" '+(min!==''?'min="'+min+'" ':'')+(max!==''?'max="'+max+'" ':'')+'placeholder="—"></div>';
+    const positions = ['CH','CB','Couronne haut','Couronne bas','Couronne gauche','Couronne droite'];
+    const positionFields = positions.map((p,i)=>'<div class="atelier-position"><strong>'+esc(p)+'</strong><div class="atelier-measure-fields">'+numberField('atelierRate'+i,'Marche (s/j)')+numberField('atelierAmp'+i,'Amplitude (°)',0,360)+numberField('atelierBE'+i,'BE (ms)',0,20)+'</div></div>').join('');
+    openSheet('<h2 class="sheet-title">Carnet d’atelier</h2><form id="atelierForm" class="form"><div class="field"><label>Phase</label><select id="atelierPhase">'+Object.entries(WORKSHOP_PHASES).map(([k,v])=>'<option value="'+k+'" '+(k===defaultPhase?'selected':'')+'>'+esc(v)+'</option>').join('')+'</select></div>'+
+      '<div class="field"><label>État après ce suivi</label><select id="atelierStatus"><option value="">Inchangé</option>'+Object.entries(WORKSHOP_STATES).filter(([k])=>k!=='unrecorded').map(([k,v])=>'<option value="'+k+'">'+esc(v[0])+'</option>').join('')+'</select></div>'+
+      '<div class="field"><label>Date et heure</label><input id="atelierDate" type="datetime-local" value="'+localNow+'" required></div>'+
+      '<div class="field"><label>Constat, travaux ou contrôles</label><textarea id="atelierNotes" placeholder="Problème observé, travail effectué, résultat des essais…"></textarea></div>'+
+      '<details class="atelier-details" open><summary>Mesures timegrapher</summary>'+positionFields+'</details>'+
+      '<div class="money-grid">'+numberField('atelierLA','Angle de levée (°)',0,90)+numberField('atelierRdm','Réserve de marche (h)',0,1000)+'</div>'+
+      '<div class="form-actions"><button type="button" class="btn secondary" data-close>Annuler</button><button type="submit" class="btn primary">Ajouter au journal</button></div></form>');
+    const q = s=>els.sheetContent.querySelector(s);
+    q('[data-close]').addEventListener('click',closeSheet);
+    q('#atelierForm').addEventListener('submit',async e=>{
+      e.preventDefault();
+      const phase = q('#atelierPhase').value;
+      const status = q('#atelierStatus').value || null;
+      const occurredAt = new Date(q('#atelierDate').value);
+      if (!Number.isFinite(occurredAt.getTime())) return alert('Indique une date valable.');
+      const notes = q('#atelierNotes').value.trim();
+      const measurements = {};
+      const values = {};
+      for (let i=0;i<positions.length;i++) {
+        const v={};
+        for (const [field,key] of [['Rate','rate'],['Amp','amplitude'],['BE','beat_error']]) {
+          const n=num(q('#atelier'+field+i).value);
+          if (n!==null && Number.isFinite(n)) v[key]=n;
+        }
+        if (Object.keys(v).length) values[positions[i]]=v;
+      }
+      if (Object.keys(values).length) measurements.positions=values;
+      for (const [id,key] of [['atelierLA','lift_angle'],['atelierRdm','rdm_hours']]) {
+        const n=num(q('#'+id).value);
+        if (n!==null && Number.isFinite(n)) measurements[key]=n;
+      }
+      if (!status && !notes && !Object.keys(measurements).length) return alert('Ajoute un constat, une mesure ou un nouvel état.');
+      if (state.syncBusy || state.workshopSaving) return alert('Une synchronisation est en cours. Réessaie dans quelques instants : ton texte est conservé.');
+      state.workshopSaving = true;
+      try {
+        const current = await WatchDB.get('watches',watchId);
+        if (!current) return alert('Cette fiche n’est plus disponible. Resynchronise Folio.');
+        const event = {id:newUuid(),phase,status,notes,measurements,occurredAt:occurredAt.toISOString(),createdAt:new Date().toISOString(),source:'manual',pending:true};
+        await WatchDB.put('watches',{...current,workshopEvents:[...workshopEvents(current),event]});
+        await loadData(); closeSheet(); render(); toast('Suivi ajouté au carnet d’atelier');
+      } catch (err) { console.error(err); alert('Impossible d’enregistrer ce suivi.'); return; }
+      finally { state.workshopSaving = false; }
+      if (FolioCloud.isSignedIn()) syncNow({silent:true});
     });
   }
 
@@ -3771,12 +3930,12 @@
     let html = '';
 
     if (!repair) {
-      const photos = Array.isArray(w.photos) ? w.photos : [];
-      const urls = photos.map(blobUrl);
+      const photos = orderedWatchPhotos(w, folder);
+      const urls = photos.map(p=>blobUrl(p.blob));
       if (urls.length) {
-        html += `<div class="detail-hero"><img id="heroPhoto" src="${urls[0]}" alt="${esc(w.name)}"></div>`;
+        html += `<div class="detail-hero"><img id="heroPhoto" src="${urls[0]}" alt="${esc(w.name)}"><span class="detail-photo-kind" id="heroPhotoKind">${photoKindLabel(photos[0].kind)}</span></div>`;
         if (urls.length > 1) {
-          html += `<div class="photo-strip">${urls.map((u,i)=>`<img class="thumb ${i===0?'active':''}" data-photo-index="${i}" src="${u}" alt="Photo ${i+1}">`).join('')}</div>`;
+          html += `<div class="photo-strip">${urls.map((u,i)=>`<img class="thumb ${i===0?'active':''}" data-photo-index="${i}" src="${u}" alt="Photo ${i+1} · ${photoKindLabel(photos[i].kind)}" title="${photoKindLabel(photos[i].kind)}">`).join('')}</div>`;
         }
       } else {
         html += `<div class="detail-hero"><div class="photo-placeholder">⌚</div></div>`;
@@ -3799,6 +3958,8 @@
           el.addEventListener('click', () => {
             const hero = document.getElementById('heroPhoto');
             if (hero) hero.src = urls[i];
+            const badge = document.getElementById('heroPhotoKind');
+            if (badge) badge.textContent = photoKindLabel(photos[i].kind);
             document.querySelectorAll('.thumb').forEach(x => x.classList.remove('active'));
             el.classList.add('active');
           });
@@ -3816,6 +3977,7 @@
         </div>`;
     }
 
+    if (!repair) html += workshopHtml(w);
     html += `
       <div class="detail-actions">
         <button class="btn secondary" data-action="edit-watch">Modifier</button>
@@ -3868,6 +4030,7 @@
     document.querySelectorAll('[data-action="edit-study"]').forEach(el => el.addEventListener('click', () => showStudyForm(state.view.id)));
     document.querySelectorAll('[data-action="open-history"]').forEach(el => el.addEventListener('click', () => setView('history')));
     document.querySelectorAll('[data-action="folder-menu"]').forEach(el => el.addEventListener('click', showFolderMenu));
+    document.querySelectorAll('[data-action="workshop-add"]').forEach(el => el.addEventListener('click', () => showWorkshopForm(state.view.id)));
     document.querySelectorAll('[data-action="edit-watch"]').forEach(el => el.addEventListener('click', () => showWatchForm(state.view.id)));
     document.querySelectorAll('[data-action="delete-watch"]').forEach(el => el.addEventListener('click', deleteCurrentWatch));
     const miscInput = document.getElementById('miscExpensesInput');
@@ -4041,6 +4204,7 @@
       }
 
       const data = {
+        ...(old || {}),
         id: old ? old.id : newUuid(),
         name: q('#repairName').value.trim(),
         listingTitle: old?.listingTitle || '',
@@ -4070,6 +4234,9 @@
     const w = watchId ? state.watches.find(x => x.id === watchId) : null;
     state.editingWatchId = w?.id || null;
     state.draftPhotos = w?.photos ? [...w.photos] : [];
+    state.draftPhotoKinds = state.draftPhotos.map((_,i)=>photoKind(w?.photoKinds?.[i]));
+    state.draftPhotosDirty = false;
+    state.draftBaseUpdatedAt = w?.updatedAt ?? null;
     const folderId = w?.folderId || (state.view.type === 'folder' ? state.view.id : state.folders[0].id);
     openSheet(`
       <h2 class="sheet-title">${w ? 'Modifier l’objet' : 'Ajouter un objet'}</h2>
@@ -4079,9 +4246,10 @@
         <div class="field"><label>Prix demandé (€)</label><input id="askingPrice" inputmode="decimal" type="number" step="0.01" min="0" value="${w?.askingPrice ?? ''}" placeholder="Ex. 120"></div>
         <div class="field"><label>Dossier</label><select id="watchFolder">${state.folders.filter(f => !isRepairFolder(f)).map(f=>`<option value="${f.id}" ${f.id===folderId?'selected':''}>${esc(f.name)}</option>`).join('')}</select></div>
         <div id="photoDropZone" class="photo-input-wrap" tabindex="0">
-          <label class="btn secondary" style="display:inline-block;">Ajouter des photos<input id="watchPhotos" type="file" accept="image/*" multiple hidden></label>
-          <div class="drop-hint">Sur Mac/PC, tu peux aussi glisser tes photos ici.</div>
-          <div class="photo-order-hint">Glisse une photo par la poignée ≡ pour changer son ordre. La première est la photo principale.</div>
+          <div class="atelier-photo-buttons"><label class="btn secondary">＋ Photos d’achat<input id="purchasePhotos" type="file" accept="image/*" multiple hidden></label><label class="btn secondary">＋ Photos de vente<input id="salePhotos" type="file" accept="image/*" multiple hidden></label></div>
+          <div class="drop-hint">Glisse ici tes fichiers ou choisis leur catégorie.</div>
+          <div class="field atelier-drop-type"><label>Catégorie en glisser-déposer</label><select id="dropPhotoKind"><option value="purchase">Photo d’achat</option><option value="sale">Photo de vente</option></select></div>
+          <div class="photo-order-hint">Les photos d’origine sont conservées. Modifie leur catégorie ou leur ordre si besoin.</div>
           <div id="photoPreview" class="photo-preview-grid" aria-label="Photos de l’objet"></div>
         </div>
         <div class="field"><label>Description</label><textarea id="watchDescription" placeholder="État, référence, calibre, mesures, notes…">${esc(w?.description || '')}</textarea></div>
@@ -4096,7 +4264,9 @@
 
     const q = s => els.sheetContent.querySelector(s);
     q('[data-close]').addEventListener('click', closeSheet);
-    const addImageFiles = files => {
+    q('#dropPhotoKind').value = isWorkshopFolder(state.folders.find(f=>f.id===folderId)) ? 'purchase' : 'sale';
+    q('#watchFolder').addEventListener('change',()=> { q('#dropPhotoKind').value = isWorkshopFolder(state.folders.find(f=>f.id===q('#watchFolder').value)) ? 'purchase' : 'sale'; renderPhotoPreview(); });
+    const addImageFiles = (files,kind) => {
       const images = [...files].filter(f => {
         if (!f) return false;
         if (f.type?.startsWith('image/')) return true;
@@ -4104,13 +4274,12 @@
       });
       if (!images.length) return;
       state.draftPhotos.push(...images);
+      state.draftPhotoKinds.push(...images.map(()=>photoKind(kind)));
+      state.draftPhotosDirty = true;
       renderPhotoPreview();
     };
 
-    q('#watchPhotos').addEventListener('change', e => {
-      addImageFiles(e.target.files || []);
-      e.target.value = '';
-    });
+    for (const [selector,kind] of [['#purchasePhotos','purchase'],['#salePhotos','sale']]) q(selector).addEventListener('change', e=> { addImageFiles(e.target.files || [],kind); e.target.value=''; });
 
     const dropZone = q('#photoDropZone');
     const isFileDrag = e => !!(e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files'));
@@ -4130,7 +4299,7 @@
       if (!e.dataTransfer?.files?.length) return;
       e.preventDefault();
       dropZone.classList.remove('drag-over');
-      addImageFiles(e.dataTransfer.files);
+      addImageFiles(e.dataTransfer.files,q('#dropPhotoKind').value);
     });
 
     ['#buyPrice','#fees','#sellPrice'].forEach(s => q(s).addEventListener('input', updateProfitPreview));
@@ -4144,7 +4313,10 @@
     if (!Number.isInteger(from) || !Number.isInteger(to) || from === to) return;
     if (from < 0 || to < 0 || from >= state.draftPhotos.length || to >= state.draftPhotos.length) return;
     const [photo] = state.draftPhotos.splice(from, 1);
+    const [kind] = state.draftPhotoKinds.splice(from,1);
     state.draftPhotos.splice(to, 0, photo);
+    state.draftPhotoKinds.splice(to,0,kind || 'unknown');
+    state.draftPhotosDirty = true;
   }
 
   function renderPhotoPreview() {
@@ -4152,21 +4324,30 @@
     if (!root) return;
     const old = root.querySelectorAll('img[data-preview-url]');
     old.forEach(img => URL.revokeObjectURL(img.dataset.previewUrl));
+    const folder = state.folders.find(f => f.id === els.sheetContent.querySelector('#watchFolder')?.value);
+    const lead = orderedWatchPhotos({photos:state.draftPhotos,photoKinds:state.draftPhotoKinds},folder)[0]?.index;
     root.innerHTML = state.draftPhotos.map((blob,i) => {
       const url = URL.createObjectURL(blob);
       return `<div class="preview-item" draggable="true" data-photo-item="${i}" aria-label="Photo ${i+1}${i===0?', principale':''}">
         <img src="${url}" data-preview-url="${url}" alt="Photo ${i+1}" draggable="false">
         <button type="button" class="remove-photo" data-remove-photo="${i}" aria-label="Supprimer la photo ${i+1}">×</button>
         <div class="photo-drag-handle" aria-hidden="true">≡</div>
-        ${i===0?'<div class="primary-photo-label">Principale</div>':''}
+        ${i===lead?'<div class="primary-photo-label">Principale</div>':''}
+        <select class="atelier-photo-kind" aria-label="Catégorie photo ${i+1}" data-kind-photo="${i}">${['purchase','sale','unknown'].map(k=>`<option value="${k}" ${photoKind(state.draftPhotoKinds[i])===k?'selected':''}>${photoKindLabel(k)}</option>`).join('')}</select>
       </div>`;
     }).join('');
 
     root.querySelectorAll('[data-remove-photo]').forEach(btn => btn.addEventListener('click', e => {
       e.stopPropagation();
-      state.draftPhotos.splice(Number(btn.dataset.removePhoto), 1);
+      const index = Number(btn.dataset.removePhoto);
+      if (state.draftPhotoKinds[index]==='purchase' && !confirm('Retirer cette photo d’achat ? Elle sera supprimée de la fiche à l’enregistrement.')) return;
+      state.draftPhotos.splice(index, 1);
+      state.draftPhotoKinds.splice(index,1);
+      state.draftPhotosDirty = true;
       renderPhotoPreview();
     }));
+
+    root.querySelectorAll('[data-kind-photo]').forEach(select => select.addEventListener('change',()=>{ state.draftPhotoKinds[Number(select.dataset.kindPhoto)]=photoKind(select.value); state.draftPhotosDirty=true; renderPhotoPreview(); }));
 
     // Ordinateur : la vignette entière reste déplaçable avec le glisser-déposer natif.
     let draggedIndex = null;
@@ -4216,6 +4397,7 @@
         el.dataset.photoItem = String(index);
         const remove = el.querySelector('[data-remove-photo]');
         if (remove) remove.dataset.removePhoto = String(index);
+        const kind = el.querySelector('[data-kind-photo]'); if (kind) kind.dataset.kindPhoto = String(index);
       });
     };
 
@@ -4307,9 +4489,15 @@
       return;
     }
 
+    if (old && state.draftPhotosDirty && old.updatedAt !== state.draftBaseUpdatedAt) {
+      alert('Cette fiche a été synchronisée depuis l’ouverture. Ferme et rouvre la fiche avant de modifier ses photos, afin de ne pas perdre de nouvelles données.');
+      return;
+    }
     const destinationFolderId = q('#watchFolder').value;
     const movedToAnotherFolder = !!old && old.folderId !== destinationFolderId;
+    const photosChanged = !old || state.draftPhotosDirty || old.pendingSync === 'full' || old.pendingSync === true;
     const data = {
+      ...(old || {}),
       id: old ? old.id : newUuid(),
       name: q('#watchName').value.trim(),
       listingTitle: q('#listingTitle').value.trim(),
@@ -4319,11 +4507,12 @@
       buyPrice: num(q('#buyPrice').value),
       fees: num(q('#fees').value),
       sellPrice: num(q('#sellPrice').value),
-      photos: [...state.draftPhotos],
+      photos: !old || state.draftPhotosDirty ? [...state.draftPhotos] : old.photos || [],
+      photoKinds: !old || state.draftPhotosDirty ? [...state.draftPhotoKinds] : old.photoKinds || [],
       order: old && old.folderId === destinationFolderId ? old.order : topOrderForFolder(destinationFolderId, old?.id || null),
       createdAt: old?.createdAt || Date.now(),
       updatedAt: Date.now(),
-      pendingSync: 'full'
+      pendingSync: photosChanged ? 'full' : 'meta'
     };
     await WatchDB.put('watches', data);
     await loadData();
@@ -4331,7 +4520,7 @@
     closeSheet();
     setView('watch', id);
     toast(old ? (movedToAnotherFolder ? 'Objet déplacé' : 'Objet modifié') : 'Objet ajouté');
-    syncItemRecord(data, { full:true, quiet:true }).then(loadData).catch(console.error);
+    syncItemRecord(data, { full:photosChanged, quiet:true }).then(loadData).catch(console.error);
   }
 
   async function deleteCurrentWatch() {
@@ -4458,9 +4647,12 @@
   }
 
   async function hydrateImportedItem(w, folderIdMap = new Map()) {
-    const photos = (w.photos || []).map(dataURLToBlob).filter(Boolean);
+    const typed = (w.photos || []).map((p,i)=>({blob:dataURLToBlob(p),kind:photoKind(w.photoKinds?.[i])})).filter(p=>p.blob);
+    const photos = typed.map(p=>p.blob);
     return {
       ...w,
+      photoKinds:typed.map(p=>p.kind),
+      workshopEvents: workshopEvents(w).map(e => ({...e, pending:true})),
       folderId: folderIdMap.get(w.folderId) || w.folderId,
       photos,
       createdAt: Number(w.createdAt) || Date.now(),
@@ -4742,6 +4934,7 @@
     } else {
       if (!state.folders.length) await initDefaults();
       await ensureRepairFolder({ sync:false });
+      await ensureWorkshopFolder({ sync:false });
       await loadData();
       setSyncStatus('local');
       render();
