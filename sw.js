@@ -1,8 +1,8 @@
-const CACHE = 'folio-v6-48-lin';
+const CACHE = 'folio-v6-49-studio';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=6.48',
+  './styles.css?v=6.49',
   './db.js?v=6.47',
   './cloud.js?v=6.47',
   './app.js?v=6.47',
