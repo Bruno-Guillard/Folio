@@ -5296,7 +5296,8 @@
         ${connected?`<button class="sheet-action" data-export="sync"><strong>Synchroniser avant la sauvegarde</strong><small>Récupérer les derniers changements de tes autres appareils.</small></button>`:''}
         <button class="sheet-action import-primary" data-export="archive"><strong>Archive complète · HTML</strong><small>Catalogue filtrable et fiches avec photos, historique et frais. S’ouvre sans internet dans un navigateur. Contient aussi la sauvegarde réimportable.</small></button>
         <button class="sheet-action" data-export="backup"><strong>Sauvegarde · .folio</strong><small>Toutes les données et photos locales, à réimporter dans Folio en cas de besoin.</small></button>
-        <button class="sheet-action" data-export="csv"><strong>Tableau · CSV</strong><small>Montres, dossiers, coûts détaillés et bénéfices. Compatible Excel et Numbers.</small></button>
+        <button class="sheet-action" data-export="csv"><strong>Tableau comptable · CSV</strong><small>Une ligne compacte par montre : achat, frais, coût total, vente et bénéfice. Excel et Numbers.</small></button>
+        <button class="sheet-action" data-export="csv-detailed"><strong>Tableau détaillé · CSV</strong><small>Ajoute les motifs des frais, les descriptions et les titres d’annonces. Les textes longs peuvent agrandir les lignes.</small></button>
         <button class="sheet-action" data-export="back">Retour au menu</button>
       </div>
       <p class="login-note">Les exports sont des instantanés, pas une synchronisation permanente. Aucun fichier n’est envoyé sur un service externe.</p>`);
@@ -5309,7 +5310,7 @@
       if(ok)toast('Folio synchronisé');
       showExportMenu();
     });
-    for(const kind of ['archive','backup','csv'])root.querySelector('[data-export="'+kind+'"]').addEventListener('click',async()=>{
+    for(const kind of ['archive','backup','csv','csv-detailed'])root.querySelector('[data-export="'+kind+'"]').addEventListener('click',async()=>{
       if(state.syncBusy||state.workshopSaving||state.folderOrderSaving)return alert('Attends la fin de la synchronisation ou de la modification.');
       const warnings=exportWarnings();
       if(warnings.length&&!confirm(warnings.join(' ')+' Exporter quand même les données locales ?'))return;
@@ -5317,7 +5318,7 @@
       try {
         if(kind==='backup')await exportBackup();
         else if(kind==='archive')await exportOfflineArchive();
-        else exportCsv();
+        else exportCsv(kind==='csv-detailed');
       } catch(err){console.error(err);alert('Impossible de créer cet export Folio.');}
       finally{root.querySelectorAll('[data-export]').forEach(b=>b.disabled=false);}
     });
@@ -5342,14 +5343,14 @@
     const rows=archiveRows(payload.items,payload.folders);
     const filename='Folio-'+safeStamp();
     const report={filename,payload,rows,summary:archiveSummary(rows,payload.settings.miscExpenses),
-      photoCount:payload.items.reduce((n,w)=>n+(w.photos?.length||0),0),csv:FolioExport.csv(rows)};
+      photoCount:payload.items.reduce((n,w)=>n+(w.photos?.length||0),0),csv:FolioExport.csv(rows),csvDetailed:FolioExport.csv(rows,{detailed:true})};
     downloadFile(FolioExport.offlineHtml(report),filename+'.html','text/html;charset=utf-8');
     closeSheet();toast('Archive Folio hors ligne exportée');
   }
 
-  function exportCsv() {
+  function exportCsv(detailed=false) {
     const rows=archiveRows(state.watches,state.folders);
-    downloadFile(FolioExport.csv(rows),'Folio-tableau-'+safeStamp()+'.csv','text/csv;charset=utf-8');
+    downloadFile(FolioExport.csv(rows,{detailed}),'Folio-'+(detailed?'detail-':'tableau-')+safeStamp()+'.csv','text/csv;charset=utf-8');
     closeSheet();toast('Tableau Folio exporté');
   }
 

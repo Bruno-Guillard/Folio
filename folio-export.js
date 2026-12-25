@@ -1,16 +1,23 @@
 /* Local-only, self-contained archive and spreadsheet exports. No external dependencies. */
 const FolioExport = (() => {
   'use strict';
-  function csv(rows) {
+  function csv(rows,{detailed=false}={}) {
     const quote = value => '"' + String(value ?? '').replace(/"/g,'""') + '"';
     // Escape spreadsheet formulas only in string columns. Monetary columns are numbers.
     const safeText = value => /^[\s]*[=+\-@\t\r]/.test(String(value??'')) ? "'" + String(value??'') : String(value??'');
     const number = value => value === null || value === undefined || value === '' || !Number.isFinite(Number(value)) ? '' : String(Number(value)).replace('.',',');
-    const headers=['Dossier','Nom / modèle','Date de création','Inclus dans les totaux','Prix achat / coût de base (€)','Frais supplémentaires (€)','Détail des frais','Coût total (€)','Prix demandé (€)','Recette réelle (€)','Bénéfice (€)','État','Description','Titre annonce'];
-    const lines=rows.map(r=>[
+    // CSV cannot control cell sizes. Keep the accounting export to one short,
+    // single-line record per watch. All long text remains in the detailed export.
+    const singleLine=value=>safeText(String(value??'').replace(/\s+/gu,' ').trim());
+    const compactHeaders=['Dossier','Montre','Achat (€)','Frais (€)','Coût total (€)','Vente (€)','Bénéfice (€)','Demandé (€)','Création','Totaux','État'];
+    const detailedHeaders=['Dossier','Nom / modèle','Date de création','Inclus dans les totaux','Prix achat / coût de base (€)','Frais supplémentaires (€)','Détail des frais','Coût total (€)','Prix demandé (€)','Recette réelle (€)','Bénéfice (€)','État','Description','Titre annonce'];
+    const headers=detailed?detailedHeaders:compactHeaders;
+    const lines=rows.map(r=>detailed?[
       safeText(r.folder),safeText(r.name),safeText(r.date),r.included?'Oui':'Non',
       number(r.buy),number(r.fees),safeText(r.lines.map(l=>l.label+' : '+number(l.amount)+' €').join(' | ')),
       number(r.cost),number(r.asking),number(r.sell),number(r.profit),safeText(r.status),safeText(r.description),safeText(r.listingTitle)
+    ]:[
+      singleLine(r.folder),singleLine(r.name),number(r.buy),number(r.fees),number(r.cost),number(r.sell),number(r.profit),number(r.asking),singleLine(r.date),r.included?'Oui':'Non',singleLine(r.status)
     ]);
     return '\uFEFF'+[headers,...lines].map(row=>row.map(quote).join(';')).join('\r\n')+'\r\n';
   }
@@ -125,7 +132,8 @@ const FolioExport = (() => {
     byId('search').addEventListener('input',render);folderSelect.addEventListener('change',render);
     byId('close').addEventListener('click',()=>byId('detail').close());
     byId('restore').addEventListener('click',()=>download(JSON.stringify(payload),'application/json',report.filename+'.folio'));
-    byId('csv').addEventListener('click',()=>download(report.csv,'text/csv;charset=utf-8',report.filename+'.csv'));
+    byId('csv').addEventListener('click',()=>download(report.csv,'text/csv;charset=utf-8',report.filename+'-tableau.csv'));
+    byId('csv-detailed').addEventListener('click',()=>download(report.csvDetailed||report.csv,'text/csv;charset=utf-8',report.filename+'-detail.csv'));
     render();
   }
 
@@ -152,7 +160,7 @@ const FolioExport = (() => {
       @media(max-width:700px){main{padding:12px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.metric{border-bottom:1px solid var(--line)}.metric:last-child{grid-column:span 2}.metric strong{font-size:20px}.table-wrap{max-height:65vh}}
       @media print{.filters,.actions,.dialog-head{display:none}.table-wrap{overflow:visible;max-height:none}table{min-width:0;font-size:9px}th,td{padding:3px;white-space:normal}}
     </style></head><body><main>
-      <header><div><div class="brand">folio<span>.</span></div><div class="muted">Archive hors ligne · <span id="archive-date"></span></div></div><div class="actions"><button type="button" class="button" id="csv">Tableau CSV</button><button type="button" class="button primary" id="restore">Sauvegarde .folio</button></div></header>
+      <header><div><div class="brand">folio<span>.</span></div><div class="muted">Archive hors ligne · <span id="archive-date"></span></div></div><div class="actions"><button type="button" class="button" id="csv">Tableau comptable CSV</button><button type="button" class="button" id="csv-detailed">CSV détaillé</button><button type="button" class="button primary" id="restore">Sauvegarde .folio</button></div></header>
       <h1>Collection</h1><p id="archive-info" class="muted"></p><p class="muted">Copie consultable sans connexion, en lecture seule. La sauvegarde .folio permet de réimporter les données dans Folio.</p><p id="warning" class="warning"></p>
       <div id="metrics" class="metrics"></div>
       <div class="filters"><input type="search" id="search" aria-label="Rechercher" placeholder="Rechercher une montre, un frais…"><select id="folder" aria-label="Filtrer par dossier"><option value="">Tous les dossiers</option></select></div>

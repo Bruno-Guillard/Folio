@@ -52,8 +52,15 @@ assert.equal(t.folderWatches('l',{mode:'costTotal',direction:'asc'})[0].id,'new'
  assert.equal(restored.photos.length,1);assert.equal(await restored.photos[0].text(),'original');
  assert.equal(restored.photoKinds[0],'purchase');assert.equal(restored.photoFocuses[0].x,.2);
  assert.equal(t.totalCost(restored),63);assert.equal(restored.extraCosts[1].label,'Nouvelle masse');
- const csv=FolioExport.csv(rows);assert.match(csv,/Coût total/);assert.match(csv,/Bracelet : 3 €/);assert.match(csv,/Nouvelle masse : 15 €/);assert.match(csv,/"'=1\+1"/);
- const report={filename:'Folio-test',payload:backup,rows,summary,photoCount:1,csv};
+ const csv=FolioExport.csv(rows);assert.match(csv,/Coût total/);assert.doesNotMatch(csv,/Description|Titre annonce|Nouvelle masse|=1\+1/);
+ const csvDetailed=FolioExport.csv(rows,{detailed:true});assert.match(csvDetailed,/Bracelet : 3 €/);assert.match(csvDetailed,/Nouvelle masse : 15 €/);assert.match(csvDetailed,/"'=1\+1"/);
+ const long='Texte de description\n'.repeat(1000),multilineName='10 Seiko\r\n Cadran bleu';
+ const longRow={...rows.find(r=>r.id==='new'),name:multilineName,description:long,listingTitle:long,lines:[{label:long,amount:18}]};
+ const compactLong=FolioExport.csv([longRow]);
+ assert.equal(compactLong.split(/\r?\n/).length,3);assert.ok(compactLong.length<350);assert.match(compactLong,/10 Seiko Cadran bleu/);
+ assert.match(compactLong,/"45";"18";"63";"";"";"95"/);assert.ok(FolioExport.csv([longRow],{detailed:true}).includes(long));
+ assert.match(FolioExport.csv([{...longRow,name:'  =1+1',fees:0,buy:12.5,cost:12.5}]),/"'=1\+1";"12,5";"0";"12,5"/);
+ const report={filename:'Folio-test',payload:backup,rows,summary,photoCount:1,csv,csvDetailed};
  const html=FolioExport.offlineHtml(report);
  assert.ok(!html.includes('</script><script>window.bad'));
  assert.ok(html.includes('connect-src \'none\''));
@@ -61,6 +68,7 @@ assert.equal(t.folderWatches('l',{mode:'costTotal',direction:'asc'})[0].id,'new'
  assert.equal(embedded.payload.items.find(w=>w.id==='new').name,detailed.name);
  assert.equal(embedded.payload.items.find(w=>w.id==='new').photos[0],saved.photos[0]);
  assert.equal(embedded.summary.treasury,-56);
+ assert.equal(embedded.csv,csv);assert.equal(embedded.csvDetailed,csvDetailed);
  const viewer=html.match(/<script>\(([\s\S]*?)\)\(\);<\/script>/)[1];
  new Function('return ('+viewer+')');
  // Exercise offline viewer DOM and actions without a network, using a lightweight in-memory DOM.

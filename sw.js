@@ -1,12 +1,12 @@
-const CACHE = 'folio-v6-45-costs-backup';
+const CACHE = 'folio-v6-46-compact-export';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=6.45',
-  './db.js?v=6.45',
-  './cloud.js?v=6.45',
-  './app.js?v=6.45',
-  './folio-export.js?v=1',
+  './styles.css?v=6.46',
+  './db.js?v=6.46',
+  './cloud.js?v=6.46',
+  './app.js?v=6.46',
+  './folio-export.js?v=2',
   './seiko-calibres.js?v=1',
   './calibre-explorer.js?v=1',
   './manifest.webmanifest',
