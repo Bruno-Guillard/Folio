@@ -2091,8 +2091,7 @@
             </div>
           </div>
         </div>
-      </section>
-      <div class="treasury-hint home-treasury-note">Trésorerie = recettes − coût total (achats + frais des fiches) − frais divers</div>`;
+      </section>`;
   }
 
   async function initDefaults() {
