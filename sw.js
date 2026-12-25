@@ -1,9 +1,10 @@
-const CACHE = 'folio-v6-54-dial-type';
+const CACHE = 'folio-v6-55-saira-dial-type';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=6.54',
+  './styles.css?v=6.55',
   './assets/snow-crystal.webp?v=2',
+  './assets/saira-expanded-bold-italic.woff',
   './db.js?v=6.47',
   './cloud.js?v=6.50',
   './app.js?v=6.54',
