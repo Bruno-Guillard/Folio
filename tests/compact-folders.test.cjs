@@ -19,7 +19,7 @@ const row=t.folderRowHtml(f[3],[t.state.watches[0]]);
 assert.match(row,/data-folder-id="s"/);
 assert.match(row,/class="folder-name">Vendus/);
 assert.match(row,/class="folder-count">1/);
-assert.match(row,/3[\s\u202f]663 €/);assert.match(row,/7[\s\u202f]104 €/);
+assert.match(row,/3[\s\u202f]984,5 €/);assert.match(row,/7[\s\u202f]104 €/);
 assert.match(row,/positive">3[\s\u202f]119,5 €/);
 assert.match(row,/data-folder-total-toggle="s" aria-label="Inclure dans les totaux : Vendus" checked/);
 const excluded=t.folderRowHtml(f[4],[t.state.watches[1]]);
@@ -30,7 +30,7 @@ assert.match(repair,/Coût/);assert.match(repair,/Recette/);assert.match(repair,
 const empty=t.folderRowHtml(f[0],[]);
 assert.match(empty,/folder-count">0/);
 const totals=t.totals(t.watchesIncludedInGeneralTotals());
-assert.equal(totals.buy,4234);assert.equal(totals.sell,7239);assert.equal(totals.profit,3229.5);
+assert.equal(totals.buy,4234);assert.equal(totals.fees,340.5);assert.equal(totals.cost,4574.5);assert.equal(totals.sell,7239);assert.equal(totals.profit,3229.5);
 const summary=t.homeSummaryHtml(totals);assert.match(summary,/1[\s\u202f]447,5 €/);
 assert.match(t.folderRowHtml({id:'<id>',name:'A & B'},[]),/data-folder-id="&lt;id&gt;"/);
 assert.match(t.folderRowHtml({id:'special',name:'<test>'},[]),/&lt;test&gt;/);

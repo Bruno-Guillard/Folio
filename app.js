@@ -1461,7 +1461,7 @@
   async function clearItemPending(itemId, photoRows=null) {
     const current = await WatchDB.get('watches', itemId);
     if (!current) return;
-    const photoState=Array.isArray(photoRows) ? {photoIds:photoRows.map(r=>r.id),photoFocusEdits:{}} : {};
+    const photoState=Array.isArray(photoRows) ? {photoIds:photoRows.map(r=>r.id),photoFocusEdits:{},photoSyncIncomplete:false} : {};
     await WatchDB.put('watches', { ...current,...photoState, pendingSync: false });
   }
   async function pushPhotoFocusEdits(w) {
@@ -1676,18 +1676,20 @@
       const old = existing.get(row.id);
       const updatedAt = remoteTime(row.updated_at);
       let photos = null;
+      let photoSyncIncomplete=false;
       let kinds = rows.map(r => photoKind(r.photo_kind));
       let ids=rows.map(r=>r.id || null);
       const edits=old?.photoFocusEdits || {};
       let focuses=rows.map(r=>photoFocus(edits[r.id] || {x:r.focus_x,y:r.focus_y}));
       const sameIds=rows.length>0 && ids.every((id,i)=>id && id===old?.photoIds?.[i]);
-      if (old && !old.pendingSync && (sameIds || (Math.abs((Number(old.updatedAt) || 0) - updatedAt) < 1000 && !old.photoIds?.some(Boolean))) && (old.photos || []).length === rows.length) {
+      if (old && !old.pendingSync && !old.photoSyncIncomplete && (sameIds || (Math.abs((Number(old.updatedAt) || 0) - updatedAt) < 1000 && !old.photoIds?.some(Boolean))) && (old.photos || []).length === rows.length) {
         photos = old.photos || [];
       } else {
         try {
           photos = await mapWithConcurrency(rows, 4, r => FolioCloud.downloadPhoto(r.storage_path));
         } catch (err) {
           console.warn('Folio: certaines photos n’ont pas pu être téléchargées', err);
+          photoSyncIncomplete=true;
           photos = old?.photos || [];
           kinds = (old?.photoKinds || []).map(photoKind);
           ids=(old?.photoIds || []).slice();
@@ -1706,9 +1708,11 @@
         study: row.study_json && typeof row.study_json === 'object' ? row.study_json : null,
         buyPrice: row.purchase_price === null ? null : Number(row.purchase_price),
         sellPrice: row.sale_price === null ? null : Number(row.sale_price),
-        fees: row.fees === null ? 0 : Number(row.fees),
+        fees: row.fees === null || row.fees === undefined ? sumExtraCosts(row.extra_costs) : Number(row.fees),
+        extraCosts: Array.isArray(row.extra_costs) ? row.extra_costs : null,
         order: Number(row.sort_order) || 0,
         photos,
+        photoSyncIncomplete,
         photoKinds: kinds,
         photoIds:ids,
         photoFocuses:focuses,
@@ -1868,25 +1872,36 @@
     return url;
   }
 
-  function watchProfit(w) {
+  // The persisted fees field remains the accounting aggregate; details are a breakdown, never an additional charge.
+  const cents = value => Math.round((Number.isFinite(Number(value)) ? Number(value) : 0) * 100);
+  const sumExtraCosts = lines => (Array.isArray(lines) ? lines : []).reduce((n,line)=>n+cents(line?.amount),0)/100;
+  const feeTotal = w => w?.fees !== null && w?.fees !== undefined && w?.fees !== '' && Number.isFinite(Number(w.fees)) ? Number(w.fees) : sumExtraCosts(w?.extraCosts);
+  const totalCost = w => (cents(w?.buyPrice)+cents(feeTotal(w)))/100;
+  function extraCostLines(w) {
+    const lines=(Array.isArray(w?.extraCosts)?w.extraCosts:[]).filter(line=>line && line.amount !== null && line.amount !== '' && Number.isFinite(Number(line.amount))).map(line=>({label:String(line.label||'Frais non détaillés'),amount:cents(line.amount)/100}));
+    const remainder=cents(feeTotal(w))-cents(sumExtraCosts(lines));
+    if(remainder!==0)lines.push({label:!lines.length?'Frais non détaillés':remainder>0?'Frais non détaillés':'Ajustement des frais (ancien total)',amount:remainder/100});
+    return lines;
+  }
+
+  function watchProfit(w, folder=state.folders.find(f=>f.id===w?.folderId)) {
     const sell = num(w.sellPrice);
-    // Dans Réparation, le coût est une dépense réelle même avant facturation :
-    // une réparation à 12 € de coût et sans prix renseigné vaut donc -12 €.
-    if (isRepairItem(w)) return (sell || 0) - (num(w.buyPrice) || 0) - (num(w.fees) || 0);
+    // Keep the existing realized-profit rule, including service costs before invoicing.
+    if (isRepairFolder(folder)) return (cents(sell)-cents(totalCost(w)))/100;
     if (sell === null) return null;
-    return sell - (num(w.buyPrice) || 0) - (num(w.fees) || 0);
+    return (cents(sell)-cents(totalCost(w)))/100;
   }
 
   function totals(watches) {
     let buy = 0, sell = 0, fees = 0, profit = 0;
     for (const w of watches) {
-      buy += num(w.buyPrice) || 0;
-      fees += num(w.fees) || 0;
-      if (num(w.sellPrice) !== null) sell += num(w.sellPrice) || 0;
+      buy += cents(w.buyPrice);
+      fees += cents(feeTotal(w));
+      if (num(w.sellPrice) !== null) sell += cents(w.sellPrice);
       const p = watchProfit(w);
-      if (p !== null) profit += p;
+      if (p !== null) profit += cents(p);
     }
-    return { buy, sell, fees, profit };
+    return { buy:buy/100, sell:sell/100, fees:fees/100, cost:(buy+fees)/100, profit:profit/100 };
   }
 
   function folderIncludedInTotals(folder) {
@@ -1904,12 +1919,12 @@
     return '';
   }
 
-  function summaryHtml(t, title='Total général', labels={ buy:'Achat', sell:'Vente', profit:'Bénéfice' }) {
+  function summaryHtml(t, title='Total général', labels={ buy:'Coût total', sell:'Vente', profit:'Bénéfice' }) {
     return `
       <section class="summary">
         <div class="summary-title">${esc(title)}</div>
         <div class="summary-grid">
-          <div class="metric"><div class="metric-label">${esc(labels.buy)}</div><div class="metric-value">${euro(t.buy)}</div></div>
+          <div class="metric"><div class="metric-label">${esc(labels.buy)}</div><div class="metric-value">${euro(t.cost)}</div></div>
           <div class="metric"><div class="metric-label">${esc(labels.sell)}</div><div class="metric-value">${euro(t.sell)}</div></div>
           <div class="metric"><div class="metric-label">${esc(labels.profit)}</div><div class="metric-value ${profitClass(t.profit)}">${euro(t.profit)}</div></div>
         </div>
@@ -1918,7 +1933,7 @@
 
   function homeSummaryHtml(t) {
     const misc = Number(state.miscExpenses) || 0;
-    const treasury = t.sell - t.buy - t.fees - misc;
+    const treasury = (cents(t.sell)-cents(t.cost)-cents(misc))/100;
     return `
       <h2 class="home-account-heading">Total général</h2>
       <section class="summary home-summary" aria-label="Total général">
@@ -1933,7 +1948,7 @@
           </div>
         </div>
         <div class="home-ledger-secondary">
-          <div class="metric"><div class="metric-label">Achat</div><div class="metric-value">${euro(t.buy)}</div></div>
+          <div class="metric"><div class="metric-label">Coût total</div><div class="metric-value">${euro(t.cost)}</div></div>
           <div class="metric"><div class="metric-label">Recette</div><div class="metric-value">${euro(t.sell)}</div></div>
           <div class="metric misc-expense-block">
             <label class="metric-label" for="miscExpensesInput">Frais divers</label>
@@ -1944,7 +1959,7 @@
           </div>
         </div>
       </section>
-      <div class="treasury-hint home-treasury-note">Trésorerie = recettes − achats − frais des fiches − frais divers</div>`;
+      <div class="treasury-hint home-treasury-note">Trésorerie = recettes − coût total (achats + frais des fiches) − frais divers</div>`;
   }
 
   async function initDefaults() {
@@ -2057,7 +2072,7 @@
   }
 
   // Preferences affect presentation only; the manually saved sort_order stays intact.
-  const FOLDER_SORT_MODES=['manual','name','buyPrice','askingPrice','sellPrice','createdAt'];
+  const FOLDER_SORT_MODES=['manual','name','buyPrice','costTotal','askingPrice','sellPrice','createdAt'];
   const naturalNameOrder=new Intl.Collator('fr',{numeric:true,sensitivity:'base'});
   const folderSortKey=id=>'folio-folder-sort-v1:'+id;
   function normalizeFolderSort(value) {
@@ -2090,6 +2105,7 @@
     const {mode,direction}=normalizeFolderSort(sort),mult=direction==='desc'?-1:1;
     const value=w=>{
       if(mode==='name')return String(w.name||'').trim()||null;
+      if(mode==='costTotal')return num(w.buyPrice)===null&&!feeTotal(w)?null:totalCost(w);
       const n=num(w[mode]);
       return n!==null&&Number.isFinite(n)?n:null;
     };
@@ -2104,7 +2120,7 @@
   }
   function folderSortHtml(folder) {
     const sort=getFolderSort(folder.id),repair=isRepairFolder(folder);
-    const choices=[['manual','Ordre manuel'],['name','Nom / numéro'],['buyPrice',repair?'Coût':'Prix d’achat'],...(!repair?[['askingPrice','Prix demandé']]:[]),['sellPrice',repair?'Prix réparation':'Prix de vente'],['createdAt','Date de création']];
+    const choices=[['manual','Ordre manuel'],['name','Nom / numéro'],['costTotal','Coût total'],['buyPrice',repair?'Coût de base':'Prix d’achat'],...(!repair?[['askingPrice','Prix demandé']]:[]),['sellPrice',repair?'Prix réparation':'Prix de vente'],['createdAt','Date de création']];
     const labels=sort.mode==='createdAt'?{asc:'Anciennes d’abord',desc:'Récentes d’abord'}:{asc:'Croissant',desc:'Décroissant'};
     const direction=sort.mode!=='manual'?`<button type="button" class="folder-sort-direction" data-sort-direction aria-label="Ordre : ${labels[sort.direction]}. Inverser le tri"><span aria-hidden="true">${sort.direction==='asc'?'↑':'↓'}</span> ${labels[sort.direction]}</button>`:'';
     return `<div class="folder-sort"><label for="folderSortMode">Classer par</label><select id="folderSortMode" aria-label="Classer par">${choices.map(([k,label])=>`<option value="${k}" ${k===sort.mode?'selected':''}>${esc(label)}</option>`).join('')}</select>${direction}</div>`;
@@ -2166,7 +2182,7 @@
         <button type="button" class="folder-card-open" data-folder-id="${esc(f.id)}" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" title="Appui prolongé puis glisser pour réorganiser">
           <div class="folder-top"><div class="folder-name">${esc(f.name)}</div><span class="folder-count">${fw.length} objet${fw.length > 1 ? 's' : ''}</span></div>
           <div class="folder-stats">
-            <div class="stat-row" data-zero="${ft.buy === 0}"><span>${repair ? 'Coût' : 'Achat'}</span><strong>${euro(ft.buy)}</strong></div>
+            <div class="stat-row" data-zero="${ft.cost === 0}"><span>Coût total</span><strong>${euro(ft.cost)}</strong></div>
             <div class="stat-row" data-zero="${ft.sell === 0}"><span>${repair ? 'Recette' : 'Vente'}</span><strong>${euro(ft.sell)}</strong></div>
             <div class="stat-row" data-zero="${ft.profit === 0}"><span>Bénéfice</span><strong class="${profitClass(ft.profit)}">${euro(ft.profit)}</strong></div>
           </div>
@@ -2327,7 +2343,7 @@
     if (!state.folders.length) {
       html += `<div class="empty"><span class="big">⌁</span>Aucun dossier pour le moment.</div>`;
     } else {
-      html += `<div class="folder-column-head" aria-hidden="true"><div class="folder-column-labels"><span>Nom</span><span>Achat / coût</span><span>Recette</span><span>Bénéfice</span></div><span class="folder-total-heading">Total</span></div><div class="folder-grid" data-folder-grid>`;
+      html += `<div class="folder-column-head" aria-hidden="true"><div class="folder-column-labels"><span>Nom</span><span>Coût total</span><span>Recette</span><span>Bénéfice</span></div><span class="folder-total-heading">Total</span></div><div class="folder-grid" data-folder-grid>`;
       for (const f of state.folders) {
         const fw = state.watches.filter(w => w.folderId === f.id);
         html += folderRowHtml(f, fw);
@@ -3812,7 +3828,7 @@
     els.fab.setAttribute('aria-label', repair ? 'Ajouter une réparation' : 'Ajouter un objet');
     const t = totals(watches);
     let html = repair
-      ? summaryHtml(t, folder.name, { buy:'Coût', sell:'Réparations', profit:'Bénéfice' })
+      ? summaryHtml(t, folder.name, { buy:'Coût total', sell:'Réparations', profit:'Bénéfice' })
       : summaryHtml(t, folder.name);
     html += `<div class="section-head"><div class="section-title">${watches.length} ${repair ? `réparation${watches.length > 1 ? 's' : ''}` : `objet${watches.length > 1 ? 's' : ''}`}</div><button class="text-btn" data-action="folder-menu">Gérer</button></div>`;
     html += folderSortHtml(folder);
@@ -3837,7 +3853,7 @@
         ${manual?'<div class="watch-drag-handle" aria-hidden="true">≡</div>':''}
         <div class="repair-row-name">${esc(w.name || 'Sans nom')}</div>
         <div class="repair-row-money">
-          <div><span>Coût</span><strong>${euro(num(w.buyPrice) || 0)}</strong></div>
+          <div><span>Coût total</span><strong>${euro(totalCost(w))}</strong></div>
           <div><span>Réparation</span><strong>${num(w.sellPrice) === null ? '—' : euro(w.sellPrice)}</strong></div>
           <div><span>Bénéf.</span><strong class="${profitClass(p)}">${euro(p)}</strong></div>
         </div>
@@ -3856,7 +3872,7 @@
           <div class="watch-name">${esc(w.name || 'Sans nom')}</div>
           ${workshopBadge(w)}
           <div class="watch-money">
-            <div><span>Achat</span><strong>${euro(w.buyPrice)}</strong></div>
+            <div><span>Coût total</span><strong>${euro(totalCost(w))}</strong></div>
             <div><span>Vente</span><strong>${num(w.sellPrice) === null ? '—' : euro(w.sellPrice)}</strong></div>
             <div><span>Bénéf.</span><strong class="${p === null ? '' : profitClass(p)}">${p === null ? '—' : euro(p)}</strong></div>
           </div>
@@ -4303,7 +4319,7 @@
     if (stage==='ready' && workshopStatus(w,folder)==='ready' && stageFolder('listed'))
       actions.push('<button class="btn primary" data-action="mark-listed">Annonce publiée</button>');
     if (stage==='ready' || stage==='listed') {
-      if (stageFolder('sold')) actions.push('<button class="btn secondary" data-action="mark-sold">Enregistrer la vente</button>');
+      if (stageFolder('sold')) actions.push('<button class="btn secondary" data-action="mark-sold">Vendu · Enregistrer la vente</button>');
     }
     return actions.length ? '<div class="workflow-actions">'+actions.join('')+'</div>' : '';
   }
@@ -4407,6 +4423,17 @@
     });
   }
 
+  function costBreakdownHtml(w, repair=false) {
+    const lines=extraCostLines(w);
+    return `<section class="cost-breakdown" aria-label="Détail du coût">
+      <div class="cost-breakdown-title">Détail du coût <button type="button" class="text-btn" data-action="edit-watch">Modifier</button></div>
+      <div class="cost-breakdown-line"><span>${repair?'Coût de base':'Prix d’achat'}</span><strong>${num(w.buyPrice)===null?'—':euro(w.buyPrice)}</strong></div>
+      ${lines.map(line=>`<div class="cost-breakdown-line"><span>${esc(line.label)}</span><strong>${euro(line.amount)}</strong></div>`).join('')}
+      <div class="cost-breakdown-line cost-sum"><span>Frais supplémentaires</span><strong>${euro(feeTotal(w))}</strong></div>
+      <div class="cost-breakdown-line total"><span>Coût total</span><strong>${euro(totalCost(w))}</strong></div>
+    </section>`;
+  }
+
   function renderWatch(watchId) {
     const w = state.watches.find(x => x.id === watchId);
     if (!w) return setView('home');
@@ -4433,11 +4460,11 @@
         <div class="detail-folder">${esc(folder?.name || 'Sans dossier')}</div>
         ${(w.listingTitle || num(w.askingPrice) !== null) ? `<div class="detail-folder"><strong>Annonce :</strong> ${w.listingTitle ? esc(w.listingTitle) : '—'}${num(w.askingPrice) !== null ? ` · <strong>Prix demandé :</strong> ${euro(w.askingPrice)}` : ''}</div>` : ''}
         <div class="detail-stats">
-          <div class="detail-stat"><span>Achat</span><strong>${euro(w.buyPrice)}</strong></div>
+          <div class="detail-stat"><span>Coût total</span><strong>${euro(totalCost(w))}</strong></div>
           <div class="detail-stat"><span>Vente</span><strong>${num(w.sellPrice) === null ? '—' : euro(w.sellPrice)}</strong></div>
           <div class="detail-stat"><span>Bénéfice</span><strong class="${p === null ? '' : profitClass(p)}">${p === null ? '—' : euro(p)}</strong></div>
         </div>
-        ${num(w.fees) ? `<div class="detail-folder">Frais inclus dans le calcul : ${euro(w.fees)}</div>` : ''}
+        ${costBreakdownHtml(w)}
         ${w.description ? `<div class="detail-description">${esc(w.description)}</div>` : ''}`;
 
 
@@ -4447,10 +4474,10 @@
         <h1 class="detail-title">${esc(w.name || 'Sans nom')}</h1>
         <div class="detail-folder">Réparation</div>
         <div class="detail-stats">
-          <div class="detail-stat"><span>Coût</span><strong>${euro(num(w.buyPrice) || 0)}</strong></div>
+          <div class="detail-stat"><span>Coût total</span><strong>${euro(totalCost(w))}</strong></div>
           <div class="detail-stat"><span>Prix réparation</span><strong>${num(w.sellPrice) === null ? '—' : euro(w.sellPrice)}</strong></div>
           <div class="detail-stat"><span>Bénéfice</span><strong class="${profitClass(p)}">${euro(p)}</strong></div>
-        </div>`;
+        </div>${costBreakdownHtml(w,true)}`;
     }
 
     if (!repair) html += commercialActions(w,folder) + workshopHtml(w);
@@ -4657,6 +4684,54 @@
     return showStandardWatchForm(watchId);
   }
 
+  function extraCostRowHtml(line={},i=0) {
+    const negative=Number(line.amount)<0;
+    return `<div class="extra-cost-row" data-extra-cost>
+      <input type="text" data-cost-label aria-label="Motif du frais" placeholder="Ex. Bracelet, verre, barillet…" value="${esc(line.label||'')}">
+      <input type="number" step="0.01" ${negative?'':'min="0"'} inputmode="decimal" data-cost-amount aria-label="Montant en euros" placeholder="0 €" value="${esc(line.amount??'')}">
+      <button type="button" class="expense-remove" data-remove-cost aria-label="Supprimer ce frais">×</button>
+    </div>`;
+  }
+  function extraCostsFields(w) {
+    return `<section class="extra-cost-fields" aria-label="Frais supplémentaires">
+      <div class="extra-cost-head"><strong>Frais supplémentaires</strong><button type="button" class="text-btn" data-add-cost>＋ Ajouter un frais</button></div>
+      <div class="extra-cost-list" data-extra-cost-list>${extraCostLines(w).map(extraCostRowHtml).join('')}</div>
+      <div class="extra-cost-total"><span>Total des frais</span><strong data-extra-cost-total>0 €</strong></div>
+      <div class="extra-cost-total total"><span>Coût total</span><strong data-full-cost>0 €</strong></div>
+    </section>`;
+  }
+  function readExtraCosts(root,{validate=false}={}) {
+    const lines=[];
+    for(const row of root.querySelectorAll('[data-extra-cost]')){
+      const label=row.querySelector('[data-cost-label]').value.trim();
+      const input=row.querySelector('[data-cost-amount]');
+      const value=num(input.value);
+      if(!label && value===null)continue;
+      if(value===null || !Number.isFinite(value) || (value<0 && input.min==='0') || (!label && validate)){
+        if(validate){alert('Indique le motif et un montant valide pour chaque frais, ou supprime la ligne vide.');(label?input:row.querySelector('[data-cost-label]')).focus();return null;}
+        continue;
+      }
+      lines.push({label:label||'Frais non détaillés',amount:cents(value)/100});
+    }
+    return lines;
+  }
+  function bindExtraCostEditor(root,update) {
+    const list=root.querySelector('[data-extra-cost-list]');
+    root.querySelector('[data-add-cost]').addEventListener('click',()=>{
+      list.insertAdjacentHTML('beforeend',extraCostRowHtml());
+      list.lastElementChild.querySelector('[data-cost-label]').focus();
+      update();
+    });
+    list.addEventListener('input',update);
+    list.addEventListener('click',e=>{const btn=e.target.closest('[data-remove-cost]');if(!btn)return;btn.closest('[data-extra-cost]').remove();update();});
+  }
+  function updateExtraCostTotals(root,base) {
+    const fees=sumExtraCosts(readExtraCosts(root));
+    root.querySelector('[data-extra-cost-total]').textContent=euro(fees);
+    root.querySelector('[data-full-cost]').textContent=euro((cents(base)+cents(fees))/100);
+    return fees;
+  }
+
   function showRepairForm(watchId=null) {
     const repairFolder = state.folders.find(isRepairFolder);
     if (!repairFolder) {
@@ -4675,6 +4750,7 @@
           <div class="field"><label>Coût éventuel (€)</label><input id="repairCost" inputmode="decimal" type="number" step="0.01" min="0" value="${w?.buyPrice ?? ''}" placeholder="0"></div>
           <div class="field"><label>Prix de la réparation (€)</label><input id="repairPrice" inputmode="decimal" type="number" step="0.01" min="0" value="${w?.sellPrice ?? ''}" placeholder="Laisser vide si pas encore facturée"></div>
         </div>
+        ${extraCostsFields(w)}
         <div class="profit-preview"><span>Bénéfice calculé</span><strong id="repairProfitPreview">—</strong></div>
         <div class="repair-form-note">Sans prix de réparation, le coût éventuel est compté comme un bénéfice négatif.</div>
         <div class="form-actions"><button type="button" class="btn secondary" data-close>Annuler</button><button class="btn primary">${w ? 'Enregistrer' : 'Ajouter'}</button></div>
@@ -4686,11 +4762,13 @@
     const update = () => {
       const cost = num(q('#repairCost').value) || 0;
       const price = num(q('#repairPrice').value) || 0;
-      const profit = price - cost;
+      const fees=updateExtraCostTotals(els.sheetContent,cost);
+      const profit=(cents(price)-cents(cost)-cents(fees))/100;
       const out = q('#repairProfitPreview');
       out.textContent = euro(profit);
       out.className = profitClass(profit);
     };
+    bindExtraCostEditor(els.sheetContent,update);
     q('#repairCost').addEventListener('input', update);
     q('#repairPrice').addEventListener('input', update);
     update();
@@ -4705,6 +4783,10 @@
         return;
       }
 
+      if(state.syncBusy)return alert('Une synchronisation est en cours. Réessaie dans quelques instants.');
+      if(old && old.updatedAt!==w?.updatedAt)return alert('La réparation a changé. Ferme et rouvre la fiche.');
+      const extraCosts=readExtraCosts(els.sheetContent,{validate:true});
+      if(extraCosts===null)return;
       const data = {
         ...(old || {}),
         id: old ? old.id : newUuid(),
@@ -4714,20 +4796,21 @@
         folderId: repairFolder.id,
         description: old?.description || '',
         buyPrice: num(q('#repairCost').value),
-        fees: 0,
+        fees: sumExtraCosts(extraCosts),
+        extraCosts,
         sellPrice: num(q('#repairPrice').value),
-        photos: [],
+        photos: old?.photos || [],
         order: old?.order ?? topOrderForFolder(repairFolder.id, old?.id || null),
         createdAt: old?.createdAt || Date.now(),
         updatedAt: Date.now(),
-        pendingSync: 'full'
+        pendingSync: !old || old.pendingSync==='full' || old.pendingSync===true ? 'full' : 'meta'
       };
       await WatchDB.put('watches', data);
       await loadData();
       closeSheet();
       setView('watch', data.id);
       toast(old ? 'Réparation modifiée' : 'Réparation ajoutée');
-      syncItemRecord(data, { full:true, quiet:true }).then(loadData).catch(console.error);
+      if (FolioCloud.isSignedIn()) syncNow({silent:true});
     });
   }
 
@@ -4743,6 +4826,7 @@
     state.draftFocusTouched=new Set();
     state.draftPhotosDirty = false;
     state.draftBaseUpdatedAt = w?.updatedAt ?? null;
+    state.draftBaseCosts=JSON.stringify(extraCostLines(w));
     const folderId = w?.folderId || (state.view.type === 'folder' ? state.view.id : (stageFolder('repair') || state.folders[0]).id);
     state.draftBaseFolderId = w?.folderId || null;
     openSheet(`
@@ -4754,10 +4838,8 @@
         <div class="field"><label>Dossier</label><select id="watchFolder">${state.folders.filter(f => !isRepairFolder(f)).map(f=>`<option value="${f.id}" ${f.id===folderId?'selected':''}>${esc(f.name)}</option>`).join('')}</select></div>
         ${draftPhotoGalleryFields()}
         <div class="field"><label>Description</label><textarea id="watchDescription" placeholder="État, référence, calibre, mesures, notes…">${esc(w?.description || '')}</textarea></div>
-        <div class="money-grid">
-          <div class="field"><label>Prix d'achat (€)</label><input id="buyPrice" inputmode="decimal" type="number" step="0.01" min="0" value="${w?.buyPrice ?? ''}"></div>
-          <div class="field"><label>Frais (€)</label><input id="fees" inputmode="decimal" type="number" step="0.01" min="0" value="${w?.fees ?? ''}"></div>
-        </div>
+        <div class="field"><label>Prix d'achat (€)</label><input id="buyPrice" inputmode="decimal" type="number" step="0.01" min="0" value="${w?.buyPrice ?? ''}"></div>
+        ${extraCostsFields(w)}
         <div class="field"><label>Prix de vente (€)</label><input id="sellPrice" inputmode="decimal" type="number" step="0.01" min="0" value="${w?.sellPrice ?? ''}" placeholder="Laisser vide si non vendue"></div>
         <div class="profit-preview"><span>Bénéfice calculé</span><strong id="profitPreview">—</strong></div>
         <div class="form-actions"><button type="button" class="btn secondary" data-close>Annuler</button><button class="btn primary">${w ? 'Enregistrer' : 'Ajouter'}</button></div>
@@ -4807,7 +4889,8 @@
       });
     }
 
-    ['#buyPrice','#fees','#sellPrice'].forEach(s => q(s).addEventListener('input', updateProfitPreview));
+    bindExtraCostEditor(els.sheetContent,updateProfitPreview);
+    ['#buyPrice','#sellPrice'].forEach(s => q(s).addEventListener('input', updateProfitPreview));
     q('#watchForm').addEventListener('submit', saveWatchForm);
     renderPhotoPreview();
     updateProfitPreview();
@@ -4994,12 +5077,12 @@
   function updateProfitPreview() {
     const q = s => els.sheetContent.querySelector(s);
     const buy = num(q('#buyPrice')?.value) || 0;
-    const fees = num(q('#fees')?.value) || 0;
+    const fees = updateExtraCostTotals(els.sheetContent,buy);
     const sell = num(q('#sellPrice')?.value);
     const out = q('#profitPreview');
     if (!out) return;
     if (sell === null) { out.textContent = '—'; out.className=''; return; }
-    const p = sell - buy - fees;
+    const p = (cents(sell)-cents(buy)-cents(fees))/100;
     out.textContent = euro(p);
     out.className = profitClass(p);
   }
@@ -5027,6 +5110,9 @@
       alert('Cette fiche a été synchronisée depuis l’ouverture. Ferme et rouvre la fiche avant de modifier ses photos, afin de ne pas perdre de nouvelles données.');
       return;
     }
+    const extraCosts=readExtraCosts(els.sheetContent,{validate:true});
+    if(extraCosts===null)return;
+    if(old && JSON.stringify(extraCostLines(old))!==state.draftBaseCosts) return alert('Les frais de cette fiche ont changé depuis l’ouverture. Ferme et rouvre la fiche.');
     const destinationFolderId = q('#watchFolder').value;
     const movedToAnotherFolder = !!old && old.folderId !== destinationFolderId;
     const destination=state.folders.find(f=>f.id===destinationFolderId);
@@ -5059,13 +5145,15 @@
       folderId: destinationFolderId,
       description: q('#watchDescription').value.trim(),
       buyPrice: num(q('#buyPrice').value),
-      fees: num(q('#fees').value),
+      fees: sumExtraCosts(extraCosts),
+      extraCosts,
       sellPrice,
       photos: !old || state.draftPhotosDirty ? [...state.draftPhotos] : old.photos || [],
       photoKinds: !old || state.draftPhotosDirty ? [...state.draftPhotoKinds] : old.photoKinds || [],
       photoFocuses: !old || state.draftPhotosDirty ? state.draftPhotoFocuses.map(photoFocus) : state.draftFocusDirty ? state.draftPhotoFocuses.map((p,i)=>state.draftFocusTouched.has(i)?photoFocus(p):photoFocus(old.photoFocuses?.[i])) : old.photoFocuses || [],
       photoIds: !old || state.draftPhotosDirty ? [...state.draftPhotoIds] : old.photoIds || [],
       photoFocusEdits:edits,
+      photoSyncIncomplete:state.draftPhotosDirty?false:!!old?.photoSyncIncomplete,
       workshopEvents: [...workshopEvents(old), ...(stageEvent ? [stageEvent] : [])],
       order: old && old.folderId === destinationFolderId ? old.order : topOrderForFolder(destinationFolderId, old?.id || null),
       createdAt: old?.createdAt || Date.now(),
@@ -5105,15 +5193,15 @@
       <h2 class="sheet-title">Menu</h2>
       <div class="sheet-list">
         <button class="sheet-action" data-menu="sync"><strong>${connected ? 'Synchroniser Folio' : 'Activer la synchronisation'}</strong><small>${connected ? 'Récupère les changements faits sur le Mac ou le téléphone.' : 'Connecte cette installation à ta bibliothèque privée.'}</small></button>
-        <button class="sheet-action" data-menu="export">Exporter Folio</button>
+        <button class="sheet-action" data-menu="export"><strong>Sauvegarde et exports</strong><small>Copie complète, archive consultable hors ligne, tableau CSV.</small></button>
         <button class="sheet-action" data-menu="import">Importer sur cet appareil</button>
         <button class="sheet-action" data-menu="new-folder">Créer un dossier</button>
       </div>
       <div style="font-size:12px;color:var(--muted);line-height:1.5;margin-top:14px;">
-        Les données sont conservées localement et, une fois connecté, synchronisées avec ton espace privé Supabase. L’export .folio reste une sauvegarde indépendante.
+        Les données restent sur ton appareil et sont synchronisées avec ton espace privé lorsque tu es connecté. Les exports sont des copies indépendantes à conserver sur ton ordinateur.
       </div>`);
     els.sheetContent.querySelector('[data-menu="sync"]').addEventListener('click', showSyncMenu);
-    els.sheetContent.querySelector('[data-menu="export"]').addEventListener('click', exportBackup);
+    els.sheetContent.querySelector('[data-menu="export"]').addEventListener('click', showExportMenu);
     els.sheetContent.querySelector('[data-menu="import"]').addEventListener('click', () => { closeSheet(); els.backupFile.click(); });
     els.sheetContent.querySelector('[data-menu="new-folder"]').addEventListener('click', showNewFolder);
   }
@@ -5141,37 +5229,98 @@
     return new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   }
 
-  async function buildBackupPayload() {
-    const items = [];
-    for (const w of state.watches) {
-      const photos = [];
-      for (const p of (w.photos || [])) photos.push(await blobToDataURL(p));
-      items.push({ ...w, photos });
-    }
-    return {
-      format: 'folio-backup',
-      version: 6,
-      app: 'Folio',
-      exportedAt: new Date().toISOString(),
-      settings: {
-        miscExpenses: Number(state.miscExpenses) || 0,
-        updatedAt: Number(state.miscExpensesUpdatedAt) || Date.now()
-      },
-      folders: state.folders,
-      items
-    };
+  function archiveRows(items,folders) {
+    const byId=new Map(folders.map(f=>[f.id,f]));
+    return items.map(w=>{
+      const f=byId.get(w.folderId);
+      const createdAt=Number(w.createdAt)||0;
+      const date=createdAt?new Date(createdAt).toLocaleDateString('fr-FR'):'—';
+      return {id:w.id,folderId:w.folderId,folder:f?.name||'Sans dossier',name:w.name||'Sans nom',createdAt,date,
+        included:folderIncludedInTotals(f),buy:num(w.buyPrice),fees:feeTotal(w),lines:extraCostLines(w),cost:totalCost(w),asking:num(w.askingPrice),sell:num(w.sellPrice),
+        profit:watchProfit(w,f),status:isRepairFolder(f)?'Réparation':WORKSHOP_STATES[workshopStatus(w,f)]?.[0]||'',
+        description:w.description||'',listingTitle:w.listingTitle||''};
+    });
   }
 
-  function downloadPayload(payload, filename) {
-    const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+  function archiveSummary(rows,misc) {
+    const included=rows.filter(r=>r.included);
+    const sum=key=>included.reduce((n,r)=>n+cents(r[key]),0)/100;
+    const cost=sum('cost'),sell=sum('sell');
+    return {cost,sell,fees:sum('fees'),buy:sum('buy'),profit:sum('profit'),misc:Number(misc)||0,treasury:(cents(sell)-cents(cost)-cents(misc))/100};
+  }
+
+  function exportWarnings(watches=state.watches) {
+    const count=watches.filter(w=>w.photoSyncIncomplete).length;
+    return [
+      ...(count?[count+' fiche'+(count>1?'s':'')+' avec des photos dont le téléchargement est incomplet.']:[]),
+      ...(state.syncStatus==='error'?['La dernière synchronisation a échoué. Cette copie contient les données présentes sur cet appareil.']:[])
+    ];
+  }
+
+  async function buildBackupPayload() {
+    // Snapshot the data and settings before starting asynchronous photo encoding.
+    const watches=[...state.watches], folders=state.folders.map(f=>({...f}));
+    const settings={miscExpenses:Number(state.miscExpenses)||0,updatedAt:Number(state.miscExpensesUpdatedAt)||Date.now(),
+      folderSortPreferences:folders.map(f=>[f.id,getFolderSort(f.id)])};
+    const exportedAt=new Date().toISOString(),warnings=exportWarnings(watches);
+    const items = [];
+    for (const w of watches) {
+      const photos = [];
+      for (const p of (w.photos || [])) photos.push(await blobToDataURL(p));
+      items.push({ ...w, fees:feeTotal(w),extraCosts:extraCostLines(w),photos });
+    }
+    return { format:'folio-backup',version:7,app:'Folio',exportedAt,settings,folders,items,warnings };
+  }
+
+  function downloadFile(content, filename, mime) {
+    const blob = new Blob([content], { type:mime });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+  function downloadPayload(payload, filename) {
+    downloadFile(JSON.stringify(payload),filename,'application/json');
+  }
+
+  function showExportMenu() {
+    const connected=FolioCloud.isSignedIn();
+    const warning=exportWarnings().join(' ');
+    const count=state.watches.length;
+    openSheet(`
+      <h2 class="sheet-title">Sauvegarde et exports</h2>
+      <p class="login-note">${count} fiche${count>1?'s':''} sur cet appareil. Conserve les fichiers dans un dossier privé de ton ordinateur.</p>
+      ${warning?`<p class="export-warning">${esc(warning)}</p>`:''}
+      <div class="sheet-list export-options">
+        ${connected?`<button class="sheet-action" data-export="sync"><strong>Synchroniser avant la sauvegarde</strong><small>Récupérer les derniers changements de tes autres appareils.</small></button>`:''}
+        <button class="sheet-action import-primary" data-export="archive"><strong>Archive complète · HTML</strong><small>Catalogue filtrable et fiches avec photos, historique et frais. S’ouvre sans internet dans un navigateur. Contient aussi la sauvegarde réimportable.</small></button>
+        <button class="sheet-action" data-export="backup"><strong>Sauvegarde · .folio</strong><small>Toutes les données et photos locales, à réimporter dans Folio en cas de besoin.</small></button>
+        <button class="sheet-action" data-export="csv"><strong>Tableau · CSV</strong><small>Montres, dossiers, coûts détaillés et bénéfices. Compatible Excel et Numbers.</small></button>
+        <button class="sheet-action" data-export="back">Retour au menu</button>
+      </div>
+      <p class="login-note">Les exports sont des instantanés, pas une synchronisation permanente. Aucun fichier n’est envoyé sur un service externe.</p>`);
+    const root=els.sheetContent;
+    root.querySelector('[data-export="back"]').addEventListener('click',showMainMenu);
+    root.querySelector('[data-export="sync"]')?.addEventListener('click',async()=>{
+      if(state.syncBusy)return toast('Synchronisation déjà en cours.');
+      root.querySelectorAll('[data-export]').forEach(b=>b.disabled=true);
+      const ok=await syncNow({silent:true});
+      if(ok)toast('Folio synchronisé');
+      showExportMenu();
+    });
+    for(const kind of ['archive','backup','csv'])root.querySelector('[data-export="'+kind+'"]').addEventListener('click',async()=>{
+      if(state.syncBusy||state.workshopSaving||state.folderOrderSaving)return alert('Attends la fin de la synchronisation ou de la modification.');
+      const warnings=exportWarnings();
+      if(warnings.length&&!confirm(warnings.join(' ')+' Exporter quand même les données locales ?'))return;
+      root.querySelectorAll('[data-export]').forEach(b=>b.disabled=true);
+      try {
+        if(kind==='backup')await exportBackup();
+        else if(kind==='archive')await exportOfflineArchive();
+        else exportCsv();
+      } catch(err){console.error(err);alert('Impossible de créer cet export Folio.');}
+      finally{root.querySelectorAll('[data-export]').forEach(b=>b.disabled=false);}
+    });
   }
 
   async function exportBackup({ close = true, prefix = 'Folio' } = {}) {
@@ -5188,15 +5337,33 @@
     }
   }
 
+  async function exportOfflineArchive() {
+    const payload=await buildBackupPayload();
+    const rows=archiveRows(payload.items,payload.folders);
+    const filename='Folio-'+safeStamp();
+    const report={filename,payload,rows,summary:archiveSummary(rows,payload.settings.miscExpenses),
+      photoCount:payload.items.reduce((n,w)=>n+(w.photos?.length||0),0),csv:FolioExport.csv(rows)};
+    downloadFile(FolioExport.offlineHtml(report),filename+'.html','text/html;charset=utf-8');
+    closeSheet();toast('Archive Folio hors ligne exportée');
+  }
+
+  function exportCsv() {
+    const rows=archiveRows(state.watches,state.folders);
+    downloadFile(FolioExport.csv(rows),'Folio-tableau-'+safeStamp()+'.csv','text/csv;charset=utf-8');
+    closeSheet();toast('Tableau Folio exporté');
+  }
+
   function normalizeImportedBackup(data) {
     const items = Array.isArray(data?.items) ? data.items : data?.watches;
     if (!data || !Array.isArray(data.folders) || !Array.isArray(items)) throw new Error('Format incorrect');
     return {
       version: Number(data.version) || 1,
       exportedAt: data.exportedAt || null,
+      warnings:Array.isArray(data.warnings)?data.warnings.filter(w=>typeof w==='string'):[],
       settings: data.settings && typeof data.settings === 'object' ? {
         miscExpenses: Math.max(0, Number(data.settings.miscExpenses) || 0),
-        updatedAt: Number(data.settings.updatedAt) || 0
+        updatedAt: Number(data.settings.updatedAt) || 0,
+        folderSortPreferences:Array.isArray(data.settings.folderSortPreferences)?data.settings.folderSortPreferences.filter(pair=>Array.isArray(pair)&&typeof pair[0]==='string').map(([id,pref])=>[id,normalizeFolderSort(pref)]):[]
       } : null,
       folders: data.folders
         .filter(f => f && f.id && typeof f.name === 'string')
@@ -5210,6 +5377,8 @@
     const photos = typed.map(p=>p.blob);
     return {
       ...w,
+      fees:feeTotal(w),
+      extraCosts:extraCostLines(w),
       photoKinds:typed.map(p=>p.kind),
       photoFocuses:typed.map(p=>p.focus),
       photoIds:[],photoFocusEdits:{},
@@ -5233,6 +5402,7 @@
         <span>${newCount} nouvel${newCount > 1 ? 's' : ''} objet${newCount > 1 ? 's' : ''} absent${newCount > 1 ? 's' : ''} de cet appareil</span>
         <span>Sauvegarde : ${esc(dateText)}</span>
       </div>
+      ${data.warnings?.length?`<p class="export-warning">${esc(data.warnings.join(' '))}</p>`:''}
       <div class="sheet-list">
         <button class="sheet-action import-primary" data-import="new-only"><strong>Nouveaux uniquement</strong><small>Ajoute seulement les objets absents. Aucun objet déjà présent n’est modifié.</small></button>
         <button class="sheet-action" data-import="merge"><strong>Fusionner</strong><small>Ajoute les nouveaux objets et met à jour les objets existants si la sauvegarde est plus récente.</small></button>
@@ -5413,6 +5583,7 @@
         await WatchDB.put('folders', next);
         folderIds.add(next.id);
       }
+      for(const [id,pref] of data.settings?.folderSortPreferences||[])if(folderIds.has(id))setFolderSort(id,pref);
       for (const w of data.items) {
         const next = await hydrateImportedItem(w);
         if (folderIds.has(next.folderId)) await WatchDB.put('watches', next);
