@@ -1,8 +1,8 @@
-const CACHE = 'folio-v6-55-saira-dial-type';
+const CACHE = 'folio-v6-56-saira-smaller';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=6.55',
+  './styles.css?v=6.56',
   './assets/snow-crystal.webp?v=2',
   './assets/saira-expanded-bold-italic.woff',
   './db.js?v=6.47',
