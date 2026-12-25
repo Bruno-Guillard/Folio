@@ -35,6 +35,10 @@
     suppressFolderClickUntil: 0,
     folderDragActive:false,
     folderOrderSaving:false,
+    folderAppearanceSaving:false,
+    theme:null,
+    themePreviewActive:false,
+    themeSaving:false,
     folderDragCleanup:null,
     syncStatus: 'local',
     syncBusy: false,
@@ -50,6 +54,51 @@
   const num = (v) => v === '' || v === null || v === undefined ? null : Number(v);
   const esc = (s='') => String(s).replace(/[&<>'"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
 
+  const DEFAULT_THEME={background:'#f4f5f5',primary:'#2e5548',secondary:'#b3beb8',loss:'#ad413d'};
+  const THEME_LABELS={background:'Le fond',primary:'La principale',secondary:'La secondaire',loss:'Le rouge (déficits)'};
+  const validHex=x=>typeof x==='string' && /^#[0-9a-f]{6}$/i.test(x);
+  function normalizeTheme(value){
+    if(!value || typeof value!=='object' || Array.isArray(value))return null;
+    const out={};
+    for(const k of Object.keys(DEFAULT_THEME))out[k]=validHex(value[k])?value[k].toLowerCase():DEFAULT_THEME[k];
+    out.updatedAt=Math.max(0,Number.isFinite(Number(value.updatedAt))?Math.floor(Number(value.updatedAt)):0);
+    return out;
+  }
+  function mixColor(a,b,t){
+    const hex=n=>Math.round(n).toString(16).padStart(2,'0');
+    return '#'+[1,3,5].map(i=>hex(parseInt(a.slice(i,i+2),16)*(1-t)+parseInt(b.slice(i,i+2),16)*t)).join('');
+  }
+  function luminance(c){
+    const v=[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+    return .2126*v[0]+.7152*v[1]+.0722*v[2];
+  }
+  function contrast(a,b){const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);}
+  function readableInk(color,bg){
+    if(contrast(color,bg)>=4.5)return color;
+    const target=contrast('#ffffff',bg)>contrast('#000000',bg)?'#ffffff':'#000000';
+    for(let i=1;i<=20;i++){const c=mixColor(color,target,i/20);if(contrast(c,bg)>=4.5)return c;}
+    return target;
+  }
+  function themeTokens(theme){
+    const p=normalizeTheme(theme)||{...DEFAULT_THEME,updatedAt:0};
+    const dark=luminance(p.background)<.24;
+    const surface=dark?mixColor(p.background,'#ffffff',.08):'#ffffff';
+    const text=readableInk(dark?'#f4f6f5':'#252b29',surface);
+    const muted=readableInk(dark?'#b8c2bc':'#656d69',surface);
+    const onPrimary=contrast('#ffffff',p.primary)>=contrast('#000000',p.primary)?'#ffffff':'#000000';
+    return {'--folio-bg':p.background,'--folio-primary':p.primary,'--folio-secondary':p.secondary,'--folio-loss':p.loss,
+      '--folio-surface':surface,'--folio-surface-2':mixColor(surface,text,.055),'--folio-text':text,'--folio-muted':muted,
+      '--folio-line':mixColor(surface,text,.15),'--folio-page-text':readableInk(text,p.background),'--folio-page-muted':readableInk(muted,p.background),
+      '--folio-primary-ink':readableInk(p.primary,surface),'--folio-secondary-ink':readableInk(p.secondary,surface),
+      '--folio-loss-ink':readableInk(p.loss,surface),'--folio-on-primary':onPrimary,'--folio-loss-on-primary':readableInk(p.loss,p.primary),
+      '--folio-secondary-tint':mixColor(surface,p.secondary,.17),'--folio-primary-tint':mixColor(surface,p.primary,.09),
+      '--folio-loss-tint':mixColor(surface,p.loss,.09)};
+  }
+  function applyTheme(theme){
+    const root=document.documentElement;
+    if(!root?.style)return;
+    for(const [k,v] of Object.entries(themeTokens(theme)))root.style.setProperty(k,v);
+  }
   const normalizeFolderName = (name='') => String(name)
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -69,6 +118,32 @@
   const workshopFolderNames = new Set(['a reparer','a preparer','a receptionner','atelier','en reparation']);
   const isWorkshopFolder = f => workshopFolderNames.has(normalizeFolderName(f?.name));
   const folderStage = f => ({'a reparer':'repair','a vendre':'ready','en vente':'listed','vendus':'sold','vendu':'sold'}[normalizeFolderName(f?.name)] || null);
+  const folderVisualStage = f => folderStage(f) || (normalizeFolderName(f?.name) === 'collection' ? 'collection' : isRepairFolder(f) ? 'service' : 'custom');
+  function normalizeFolderAppearance(value) {
+    if(!value || typeof value!=='object' || Array.isArray(value))return null;
+    const color=typeof value.color==='string' && /^#[0-9a-f]{6}$/i.test(value.color) ? value.color.toLowerCase() : null;
+    const image=typeof value.image==='string' && value.image.length<=65536 && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value.image) ? value.image : null;
+    const updatedAt=Math.max(0,Number.isFinite(Number(value.updatedAt)) ? Math.floor(Number(value.updatedAt)) : 0);
+    return {color,image,updatedAt};
+  }
+  function folderAccent(f){
+    const p=normalizeTheme(state.theme)||DEFAULT_THEME;
+    const stage=folderVisualStage(f);
+    return normalizeFolderAppearance(f?.appearance)?.color || (stage==='repair'?p.loss:stage==='ready'?p.primary:p.secondary);
+  }
+  const FOLDER_ICON_PATHS={
+    repair:'<path d="M14.4 6.3a5 5 0 0 0-6.1 6.1L3.8 17l3.2 3.2 4.6-4.5a5 5 0 0 0 6.1-6.1l-3.1 3.1-3.3-3.3z"/>',
+    ready:'<rect x="5" y="5" width="14" height="14" rx="3"/><path d="m8 12 3 3 5-6"/>',
+    listed:'<path d="M3.5 4h8.2l8.4 8.4a1.6 1.6 0 0 1 0 2.3l-5.4 5.4a1.6 1.6 0 0 1-2.3 0L4 11.7z"/><circle cx="8" cy="8" r="1.2"/>',
+    sold:'<path d="M5 8h14l1.2 12H3.8L5 8zM9 8V6a3 3 0 0 1 6 0v2"/><path d="m9 14 2 2 4-4"/>',
+    collection:'<rect x="6" y="6" width="12" height="12" rx="4"/><path d="M9 6V3h6v3m-6 12v3h6v-3m-3-9v3l2 1"/>',
+    service:'<path d="M4 20 15 9m-3-4 3-3 5 5-3 3-5-5zM4 5l4 4m-3-5 3 1 1 3m5 7 5 5 2-2-5-5"/>',
+    custom:'<path d="M3 7V5h7l2 3h9v12H3z"/>'
+  };
+  function folderAvatarHtml(f) {
+    const image=normalizeFolderAppearance(f?.appearance)?.image;
+    return image ? '<img src="'+esc(image)+'" alt="" draggable="false">' : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+FOLDER_ICON_PATHS[folderVisualStage(f)]+'</svg>';
+  }
   const stageFolder = stage => { const matches=state.folders.filter(f=>folderStage(f)===stage); return matches.length===1 ? matches[0] : null; };
   const workflowFolderRank = f => ({repair:0,ready:1,listed:2,sold:3}[folderStage(f)] ?? (normalizeFolderName(f?.name)==='collection' ? 4 : isRepairFolder(f) ? 5 : 6));
   function workshopMoveTarget(w, event) {
@@ -1499,6 +1574,20 @@
     return next;
   }
 
+  async function saveThemeLocal(palette,{pendingSync=true}={}){
+    const theme=normalizeTheme(palette);
+    await WatchDB.put('settings',{id:'theme',palette:theme,pendingSync:!!pendingSync});
+    state.theme=theme;
+    if(!state.themePreviewActive)applyTheme(theme);
+    return theme;
+  }
+  async function pushThemePending(){
+    const row=await WatchDB.get('settings','theme');
+    if(!row?.pendingSync || !row.palette)return;
+    await FolioCloud.updateTheme(normalizeTheme(row.palette));
+    const current=await WatchDB.get('settings','theme');
+    if(current && current.palette?.updatedAt===row.palette.updatedAt)await WatchDB.put('settings',{...current,pendingSync:false});
+  }
   async function clearSettingsPending() {
     const current = await WatchDB.get('settings', 'main');
     if (!current) return;
@@ -1561,13 +1650,14 @@
     }
   }
 
-  async function markAllPendingFull() {
+  async function markAllPendingFull({restoreAppearance=false}={}) {
     const folders = await WatchDB.getAll('folders');
     const watches = await WatchDB.getAll('watches');
-    for (const f of folders) await WatchDB.put('folders', { ...f, pendingSync: true });
+    for (const f of folders) await WatchDB.put('folders', { ...f, pendingSync: true, ...(restoreAppearance && f.appearance ? {folderAppearancePending:true} : {}) });
     for (const w of watches) await WatchDB.put('watches', { ...w, pendingSync: 'full', workshopEvents: workshopEvents(w).map(e => ({ ...e, pending:true })) });
     const settings = await WatchDB.get('settings', 'main');
     if (settings) await WatchDB.put('settings', { ...settings, pendingSync: true });
+    if(restoreAppearance){const theme=await WatchDB.get('settings','theme');if(theme?.palette)await WatchDB.put('settings',{...theme,pendingSync:true});}
   }
 
 
@@ -1602,8 +1692,12 @@
           includeInTotals: match.include_in_totals !== false,
           createdAt: remoteTime(match.created_at),
           updatedAt: remoteTime(match.updated_at),
+          appearance: local.folderAppearancePending ? normalizeFolderAppearance(local.appearance) : normalizeFolderAppearance(match.appearance),
+          folderAppearancePending: !!local.folderAppearancePending,
           pendingSync: false
         });
+      } else if (local.folderAppearancePending && !existingRemoteFolder.folderAppearancePending) {
+        await WatchDB.put('folders',{...existingRemoteFolder,appearance:normalizeFolderAppearance(local.appearance),folderAppearancePending:true});
       }
       changed = true;
     }
@@ -1612,8 +1706,10 @@
 
   async function pushPending(remoteFolderIds=null) {
     const folders = await WatchDB.getAll('folders');
+    const upsertedFolders=new Set();
     for (const f of folders.filter(x => x.pendingSync)) {
       await FolioCloud.upsertFolder(f);
+      upsertedFolders.add(f.id);
       await clearFolderPending(f.id,f.order);
     }
     // A reorder is an isolated PATCH; never rewrite name/accounting flags just
@@ -1623,6 +1719,17 @@
       if(!await FolioCloud.updateFolderOrder(f.id,f.order))throw new Error('L’ordre du dossier n’a pas pu être synchronisé.');
       const current=await WatchDB.get('folders',f.id);
       if(current && current.order===f.order)await WatchDB.put('folders',{...current,folderOrderPending:false});
+    }
+    // Appearance has its own pending flag and isolated PATCH. Renaming, reordering
+    // and excluding a folder must not overwrite an image edited on another device.
+    for(const f of (await WatchDB.getAll('folders')).filter(f=>f.folderAppearancePending)){
+      if(remoteFolderIds && !remoteFolderIds.has(f.id) && !upsertedFolders.has(f.id))continue;
+      const appearance=normalizeFolderAppearance(f.appearance);
+      if(!await FolioCloud.updateFolderAppearance(f.id,appearance))throw new Error('L’apparence du dossier n’a pas pu être synchronisée.');
+      const current=await WatchDB.get('folders',f.id);
+      if(current && JSON.stringify(normalizeFolderAppearance(current.appearance))===JSON.stringify(appearance)){
+        await WatchDB.put('folders',{...current,folderAppearancePending:false});
+      }
     }
     const watches = await WatchDB.getAll('watches');
     for (const w of watches.filter(x => x.pendingSync)) {
@@ -1642,6 +1749,7 @@
       await FolioCloud.upsertSettings(settings);
       await clearSettingsPending();
     }
+    await pushThemePending();
   }
 
   function remoteTime(value) {
@@ -1737,6 +1845,8 @@
       includeInTotals: row.include_in_totals !== false,
       createdAt: remoteTime(row.created_at),
       updatedAt: remoteTime(row.updated_at),
+      appearance: normalizeFolderAppearance(row.appearance),
+      folderAppearancePending:false,
       pendingSync: false
     }));
 
@@ -1752,6 +1862,10 @@
         pendingSync: false
       });
     }
+    if(remote.settings && Object.hasOwn(remote.settings,'theme')){
+      const localTheme=await WatchDB.get('settings','theme');
+      if(!localTheme?.pendingSync)await saveThemeLocal(remote.settings.theme,{pendingSync:false});
+    }
     await loadData();
   }
 
@@ -1761,23 +1875,24 @@
       if (!silent) showLoginSheet();
       return false;
     }
-    if (state.syncBusy || state.workshopSaving || state.folderDragActive || state.folderOrderSaving) return false;
+    if (state.syncBusy || state.workshopSaving || state.folderDragActive || state.folderOrderSaving || state.folderAppearanceSaving || state.themeSaving) return false;
     state.syncBusy = true;
     setSyncStatus('syncing');
     try {
       await normalizeLocalIds();
       await loadData();
       await processDeleteQueue();
+      await pushThemePending();
 
       let remote = await FolioCloud.fetchLibrary();
       const remoteHasData = (remote.folders?.length || 0) + (remote.items?.length || 0) > 0;
       if (remoteHasData) await reconcileLocalFoldersWithRemote(remote);
 
-      if (remoteHasData && defaultFolderNamesOnly() && !state.folders.some(f=>f.folderOrderPending)) {
+      if (remoteHasData && defaultFolderNamesOnly() && !state.folders.some(f=>f.folderOrderPending||f.folderAppearancePending)) {
         // Sur un nouvel appareil, ne pousse pas trois dossiers locaux vides devant une bibliothèque existante.
         await applyRemoteLibrary(remote);
       } else {
-        if (!remoteHasData) await markAllPendingFull();
+        if (!remoteHasData) await markAllPendingFull({restoreAppearance:true});
         await pushPending(remoteHasData ? new Set((remote.folders||[]).map(f=>f.id)) : null);
         remote = await FolioCloud.fetchLibrary();
         if ((remote.folders?.length || 0) + (remote.items?.length || 0) > 0) await applyRemoteLibrary(remote);
@@ -2048,7 +2163,7 @@
   }
 
   async function persistFolderOrder(orderedIds) {
-    if(state.syncBusy || state.workshopSaving || state.folderOrderSaving || state.syncStatus==='syncing'){
+    if(state.syncBusy || state.workshopSaving || state.folderOrderSaving || state.folderAppearanceSaving || state.syncStatus==='syncing'){
       toast('Synchronisation en cours. Réessaie dans quelques instants.');return false;
     }
     state.folderOrderSaving=true;
@@ -2075,6 +2190,9 @@
     state.miscExpenses = Number(settings?.miscExpenses) || 0;
     state.miscExpensesUpdatedAt = Number(settings?.updatedAt) || 0;
     state.miscExpensesPendingSync = !!settings?.pendingSync;
+    const palette=await WatchDB.get('settings','theme');
+    state.theme=normalizeTheme(palette?.palette);
+    if(!state.themePreviewActive)applyTheme(state.theme);
   }
 
   // Preferences affect presentation only; the manually saved sort_order stays intact.
@@ -2182,9 +2300,11 @@
     const repair = isRepairFolder(f);
     const included = folderIncludedInTotals(f);
     const includeLabel = 'Inclure dans les totaux : ' + f.name;
-    const visualStage = folderStage(f) || (normalizeFolderName(f.name) === 'collection' ? 'collection' : repair ? 'service' : 'custom');
+    const visualStage = folderVisualStage(f);
+    const customAccent=normalizeFolderAppearance(f.appearance)?.color;
     return `
-      <div class="folder-card ${included ? '' : 'excluded-from-totals'} ${repair ? 'repair-folder-card' : ''}" data-folder-stage="${visualStage}" data-folder-row="${esc(f.id)}">
+      <div class="folder-card ${included ? '' : 'excluded-from-totals'} ${repair ? 'repair-folder-card' : ''}" data-folder-stage="${visualStage}" data-folder-row="${esc(f.id)}"${customAccent ? ' style="--folder-custom-color:'+customAccent+'"' : ''}>
+        <button type="button" class="folder-avatar-button" data-folder-appearance="${esc(f.id)}" aria-label="Personnaliser le dossier ${esc(f.name)}" title="Changer l’image et la couleur"><span class="folder-avatar">${folderAvatarHtml(f)}</span></button>
         <button type="button" class="folder-card-open" data-folder-id="${esc(f.id)}" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" title="Appui prolongé puis glisser pour réorganiser">
           <div class="folder-top"><div class="folder-name">${esc(f.name)}</div><span class="folder-count">${fw.length} objet${fw.length > 1 ? 's' : ''}</span></div>
           <div class="folder-stats">
@@ -4533,6 +4653,7 @@
       if(Date.now()<state.suppressFolderClickUntil || state.folderDragActive || state.folderOrderSaving)return;
       setView('folder', el.dataset.folderId);
     }));
+    document.querySelectorAll('[data-folder-appearance]').forEach(el=>el.addEventListener('click',()=>showFolderAppearance(el.dataset.folderAppearance)));
     document.querySelectorAll('[data-folder-total-toggle]').forEach(el => el.addEventListener('change', async e => {
       e.stopPropagation();
       await setFolderIncludedInTotals(el.dataset.folderTotalToggle, el.checked);
@@ -4580,6 +4701,7 @@
   }
 
   function openSheet(html) {
+    if(state.themePreviewActive){state.themePreviewActive=false;applyTheme(state.theme);}
     els.sheetContent.innerHTML = html;
     els.sheet.classList.remove('hidden');
     els.sheetBackdrop.classList.remove('hidden');
@@ -4587,12 +4709,107 @@
   }
 
   function closeSheet() {
+    if(state.themePreviewActive){state.themePreviewActive=false;applyTheme(state.theme);}
     els.sheet.classList.add('hidden');
     els.sheetBackdrop.classList.add('hidden');
     els.sheet.setAttribute('aria-hidden', 'true');
     els.sheetContent.innerHTML = '';
     state.editingWatchId = null;
     state.draftPhotos = [];
+  }
+
+  async function makeFolderThumbnail(file) {
+    if(!file || !/^image\/(jpeg|png|webp|gif|avif|bmp|heic|heif|x-ms-bmp)$/.test(file.type))throw new Error('Choisis une image JPG, PNG ou WebP.');
+    if(file.size>35*1024*1024)throw new Error('Image trop volumineuse (35 Mo maximum).');
+    const url=URL.createObjectURL(file);
+    try {
+      const img=new Image();
+      await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=()=>reject(new Error('Cette image ne peut pas être ouverte. Essaie un JPG ou un PNG.'));img.src=url;});
+      const w=img.naturalWidth,h=img.naturalHeight;
+      if(!w||!h)throw new Error('Image invalide.');
+      const scale=Math.min(1,192/Math.max(w,h));
+      const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
+      const ctx=canvas.getContext('2d');ctx.fillStyle='#ffffff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0,canvas.width,canvas.height);
+      let result=canvas.toDataURL('image/jpeg',.84);
+      if(result.length>65536)result=canvas.toDataURL('image/jpeg',.6);
+      if(!normalizeFolderAppearance({image:result})?.image)throw new Error('Impossible de préparer cette vignette.');
+      return result;
+    }finally{URL.revokeObjectURL(url);}
+  }
+  async function persistFolderAppearance(id,draft,baseUpdatedAt=0) {
+    if(state.syncBusy || state.folderOrderSaving || state.folderAppearanceSaving || state.syncStatus==='syncing'){
+      toast('Synchronisation en cours. Réessaie dans quelques instants.');return false;
+    }
+    state.folderAppearanceSaving=true;
+    try{
+      const latest=await WatchDB.get('folders',id);
+      if(!latest){toast('Ce dossier n’existe plus.');return false;}
+      const before=normalizeFolderAppearance(latest.appearance);
+      if((before?.updatedAt||0)!==baseUpdatedAt){toast('L’apparence a changé sur un autre appareil. Ferme et rouvre ce réglage.');return false;}
+      const next=normalizeFolderAppearance(draft)||{color:null,image:null,updatedAt:0};
+      if(next.color===(before?.color||null)&&next.image===(before?.image||null))return true;
+      await WatchDB.put('folders',{...latest,appearance:{...next,updatedAt:Math.max(Date.now(),baseUpdatedAt+1)},folderAppearancePending:true});
+      await loadData();
+      return true;
+    }catch(err){console.error(err);toast('Impossible d’enregistrer l’apparence.');return false;}
+    finally{state.folderAppearanceSaving=false;}
+  }
+  function showFolderAppearance(folderId) {
+    if(state.folderDragActive || state.folderOrderSaving)return;
+    const folder=state.folders.find(f=>f.id===folderId);
+    if(!folder)return;
+    const initial=normalizeFolderAppearance(folder.appearance)||{image:null,color:null,updatedAt:0};
+    let draft={...initial},reading=false,request=0;
+    openSheet(`
+      <h2 class="sheet-title">Personnaliser le dossier</h2>
+      <form class="form" id="folderAppearanceForm">
+        <div class="folder-appearance-preview" data-appearance-preview style="--preview-accent:${folderAccent(folder)}">
+          <span class="folder-avatar" data-preview-avatar>${folderAvatarHtml(folder)}</span>
+          <div><strong>${esc(folder.name)}</strong><small>Aperçu du dossier</small></div>
+        </div>
+        <div class="field"><label>Image du dossier</label>
+          <input type="file" id="folderImageFile" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/bmp,image/heic,image/heif" hidden>
+          <div class="appearance-actions"><button type="button" class="btn secondary" data-upload-image>Choisir une image</button><button type="button" class="btn secondary" data-remove-image>Retirer</button></div>
+          <small class="appearance-hint">Ta photo sera réduite en vignette pour garder Folio léger.</small>
+        </div>
+        <div class="field"><label for="folderAccentPicker">Couleur du liseré</label>
+          <div class="appearance-color-row"><input type="color" id="folderAccentPicker" value="${folderAccent(folder)}"><span data-color-value>${folderAccent(folder).toUpperCase()}</span><button type="button" class="text-btn" data-reset-color>Par défaut</button></div>
+        </div>
+        <p class="appearance-error" role="status" data-appearance-error hidden></p>
+        <div class="form-actions"><button type="button" class="btn secondary" data-close>Annuler</button><button type="submit" class="btn primary">Enregistrer</button></div>
+      </form>`);
+    const form=els.sheetContent.querySelector('#folderAppearanceForm');
+    const fileInput=form.querySelector('#folderImageFile'),colorInput=form.querySelector('#folderAccentPicker');
+    const submit=form.querySelector('[type=submit]'),error=form.querySelector('[data-appearance-error]');
+    const remove=form.querySelector('[data-remove-image]');
+    function renderPreview(){
+      const decorated={...folder,appearance:draft};
+      const color=folderAccent(decorated);
+      form.querySelector('[data-preview-avatar]').innerHTML=folderAvatarHtml(decorated);
+      form.querySelector('[data-appearance-preview]').style.setProperty('--preview-accent',color);
+      form.querySelector('[data-color-value]').textContent=color.toUpperCase();
+      colorInput.value=color;
+      remove.disabled=!draft.image;
+    }
+    form.querySelector('[data-close]').addEventListener('click',closeSheet);
+    form.querySelector('[data-upload-image]').addEventListener('click',()=>fileInput.click());
+    remove.addEventListener('click',()=>{request++;reading=false;submit.disabled=false;draft.image=null;fileInput.value='';error.hidden=true;renderPreview();});
+    form.querySelector('[data-reset-color]').addEventListener('click',()=>{draft.color=null;renderPreview();});
+    colorInput.addEventListener('input',()=>{draft.color=colorInput.value;renderPreview();});
+    fileInput.addEventListener('change',async()=>{
+      const file=fileInput.files?.[0];if(!file)return;
+      const ticket=++request;reading=true;submit.disabled=true;error.hidden=true;
+      try{const image=await makeFolderThumbnail(file);if(ticket!==request||!form.isConnected)return;draft.image=image;renderPreview();}
+      catch(err){if(ticket===request&&form.isConnected){error.textContent=err.message;error.hidden=false;}}
+      finally{if(ticket===request){reading=false;submit.disabled=false;fileInput.value='';}}
+    });
+    form.addEventListener('submit',async e=>{
+      e.preventDefault();if(reading)return;submit.disabled=true;
+      if(!await persistFolderAppearance(folderId,draft,initial.updatedAt)){submit.disabled=false;return;}
+      if(form.isConnected)closeSheet();render();toast('Apparence enregistrée');
+      if(FolioCloud.isSignedIn())syncNow({silent:true});
+    });
+    renderPreview();
   }
 
   function showNewFolder() {
@@ -4624,6 +4841,7 @@
     openSheet(`
       <h2 class="sheet-title">${esc(folder.name)}</h2>
       <div class="sheet-list">
+        <button type="button" class="sheet-action" data-act="appearance"><strong>Personnaliser l’apparence</strong><small>Image du dossier et couleur du liseré</small></button>
         <label class="sheet-toggle">
           <div><strong>Inclure dans les totaux généraux</strong><small>${repair ? 'Coûts, recettes de réparation, bénéfice et trésorerie de l’accueil.' : 'Achat, recette, bénéfice et trésorerie de l’accueil.'}</small></div>
           <input type="checkbox" data-act="include-totals" ${folder.includeInTotals === false ? '' : 'checked'}>
@@ -4633,6 +4851,7 @@
           <button class="sheet-action danger" data-act="delete">Supprimer le dossier</button>
         `}
       </div>`);
+    els.sheetContent.querySelector('[data-act="appearance"]').addEventListener('click',()=>showFolderAppearance(folder.id));
     els.sheetContent.querySelector('[data-act="include-totals"]').addEventListener('change', async e => {
       await setFolderIncludedInTotals(folder.id, e.target.checked, { rerender:true });
       toast(e.target.checked ? 'Dossier inclus dans les totaux' : 'Dossier exclu des totaux');
@@ -5193,12 +5412,54 @@
     toast('Objet supprimé');
   }
 
+  function showThemeEditor(){
+    const initial=normalizeTheme(state.theme)||{...DEFAULT_THEME,updatedAt:0};
+    let draft={...initial};
+    openSheet(`
+      <h2 class="sheet-title">Couleurs de Folio</h2>
+      <form class="form" id="themeForm">
+        <div class="theme-preview" aria-label="Aperçu de la palette">
+          <small class="theme-preview-caption">Aperçu</small>
+          <div class="theme-preview-summary"><div>Bénéfice réalisé<br><strong>120 €</strong></div><div>Trésorerie<br><strong>−40 €</strong></div></div>
+          <div class="theme-preview-folder"><span></span><strong>Dossier</strong><small>5 objets</small></div>
+        </div>
+        <div class="theme-fields">${Object.entries(THEME_LABELS).map(([k,label])=>`
+          <label class="theme-field" for="theme-${k}"><span>${label}</span><input id="theme-${k}" type="color" data-theme-key="${k}" value="${draft[k]}"><code data-theme-hex="${k}">${draft[k].toUpperCase()}</code></label>`).join('')}</div>
+        <button type="button" class="text-btn theme-reset" data-theme-reset>Rétablir les couleurs d’origine</button>
+        <div class="form-actions"><button type="button" class="btn secondary" data-close>Annuler</button><button type="submit" class="btn primary">Enregistrer</button></div>
+      </form>`);
+    state.themePreviewActive=true;
+    const form=els.sheetContent.querySelector('#themeForm');
+    const syncPreview=()=>{
+      applyTheme(draft);
+      form.querySelectorAll('[data-theme-key]').forEach(input=>{const key=input.dataset.themeKey;input.value=draft[key];form.querySelector('[data-theme-hex="'+key+'"]').textContent=draft[key].toUpperCase();});
+    };
+    form.querySelectorAll('[data-theme-key]').forEach(input=>input.addEventListener('input',()=>{draft[input.dataset.themeKey]=input.value;syncPreview();}));
+    form.querySelector('[data-theme-reset]').addEventListener('click',()=>{draft={...DEFAULT_THEME,updatedAt:initial.updatedAt};syncPreview();});
+    form.querySelector('[data-close]').addEventListener('click',closeSheet);
+    form.addEventListener('submit',async e=>{
+      e.preventDefault();
+      if(state.syncBusy||state.themeSaving||state.syncStatus==='syncing'){toast('Synchronisation en cours. Réessaie dans quelques instants.');return;}
+      const submit=form.querySelector('[type=submit]');submit.disabled=true;state.themeSaving=true;
+      try{
+        const latest=await WatchDB.get('settings','theme');
+        if((latest?.palette?.updatedAt||0)!==initial.updatedAt){toast('La palette a changé. Ferme et rouvre les réglages.');return;}
+        await saveThemeLocal({...draft,updatedAt:Math.max(Date.now(),initial.updatedAt+1)});
+        closeSheet();render();toast('Couleurs enregistrées');
+      }catch(err){console.error(err);toast('Impossible d’enregistrer les couleurs.');return;}
+      finally{state.themeSaving=false;submit.disabled=false;}
+      if(FolioCloud.isSignedIn())syncNow({silent:true});
+    });
+    syncPreview();
+  }
+
   function showMainMenu() {
     const connected = FolioCloud.isSignedIn();
     openSheet(`
       <h2 class="sheet-title">Menu</h2>
       <div class="sheet-list">
         <button class="sheet-action" data-menu="sync"><strong>${connected ? 'Synchroniser Folio' : 'Activer la synchronisation'}</strong><small>${connected ? 'Récupère les changements faits sur le Mac ou le téléphone.' : 'Connecte cette installation à ta bibliothèque privée.'}</small></button>
+        <button class="sheet-action" data-menu="theme"><strong>Couleurs de Folio</strong><small>Fond, couleur principale, secondaire et déficits</small></button>
         <button class="sheet-action" data-menu="export"><strong>Sauvegarde et exports</strong><small>Copie complète, archive consultable hors ligne, tableau CSV.</small></button>
         <button class="sheet-action" data-menu="import">Importer sur cet appareil</button>
         <button class="sheet-action" data-menu="new-folder">Créer un dossier</button>
@@ -5207,6 +5468,7 @@
         Les données restent sur ton appareil et sont synchronisées avec ton espace privé lorsque tu es connecté. Les exports sont des copies indépendantes à conserver sur ton ordinateur.
       </div>`);
     els.sheetContent.querySelector('[data-menu="sync"]').addEventListener('click', showSyncMenu);
+    els.sheetContent.querySelector('[data-menu="theme"]').addEventListener('click',showThemeEditor);
     els.sheetContent.querySelector('[data-menu="export"]').addEventListener('click', showExportMenu);
     els.sheetContent.querySelector('[data-menu="import"]').addEventListener('click', () => { closeSheet(); els.backupFile.click(); });
     els.sheetContent.querySelector('[data-menu="new-folder"]').addEventListener('click', showNewFolder);
@@ -5267,7 +5529,7 @@
     // Snapshot the data and settings before starting asynchronous photo encoding.
     const watches=[...state.watches], folders=state.folders.map(f=>({...f}));
     const settings={miscExpenses:Number(state.miscExpenses)||0,updatedAt:Number(state.miscExpensesUpdatedAt)||Date.now(),
-      folderSortPreferences:folders.map(f=>[f.id,getFolderSort(f.id)])};
+      folderSortPreferences:folders.map(f=>[f.id,getFolderSort(f.id)]),theme:normalizeTheme(state.theme)};
     const exportedAt=new Date().toISOString(),warnings=exportWarnings(watches);
     const items = [];
     for (const w of watches) {
@@ -5372,11 +5634,12 @@
       settings: data.settings && typeof data.settings === 'object' ? {
         miscExpenses: Math.max(0, Number(data.settings.miscExpenses) || 0),
         updatedAt: Number(data.settings.updatedAt) || 0,
+        theme:normalizeTheme(data.settings.theme),
         folderSortPreferences:Array.isArray(data.settings.folderSortPreferences)?data.settings.folderSortPreferences.filter(pair=>Array.isArray(pair)&&typeof pair[0]==='string').map(([id,pref])=>[id,normalizeFolderSort(pref)]):[]
       } : null,
       folders: data.folders
         .filter(f => f && f.id && typeof f.name === 'string')
-        .map(f => ({ ...f, includeInTotals: f.includeInTotals !== false })),
+        .map(f => ({ ...f, includeInTotals: f.includeInTotals !== false, ...(Object.hasOwn(f,'appearance') ? {appearance:normalizeFolderAppearance(f.appearance),folderAppearancePending:!!normalizeFolderAppearance(f.appearance)} : {folderAppearancePending:false}) })),
       items: items.filter(w => w && w.id)
     };
   }
@@ -5518,8 +5781,11 @@
           folderIdMap.set(incoming.id, sameId.id);
           const localTime = Number(sameId.updatedAt) || Number(sameId.createdAt) || 0;
           const incomingTime = Number(incoming.updatedAt) || Number(incoming.createdAt) || 0;
-          if (incomingTime > localTime) {
-            const next = { ...sameId, ...incoming, updatedAt: incomingTime || Date.now() };
+          const savedAppearance=normalizeFolderAppearance(sameId.appearance);
+          const incomingAppearance=normalizeFolderAppearance(incoming.appearance);
+          const takeAppearance=!!incomingAppearance && incomingAppearance.updatedAt>(savedAppearance?.updatedAt||0);
+          if (incomingTime > localTime || takeAppearance) {
+            const next = { ...(incomingTime>localTime ? {...sameId,...incoming,updatedAt:incomingTime||Date.now()} : sameId),appearance:takeAppearance?incomingAppearance:savedAppearance,folderAppearancePending:takeAppearance||!!sameId.folderAppearancePending };
             await WatchDB.put('folders', next);
             foldersById.set(next.id, next);
             foldersByName.set(String(next.name).trim().toLocaleLowerCase('fr'), next);
@@ -5563,6 +5829,9 @@
         if (!localSettings || incomingTime > localTime) {
           await saveLocalSettings({ miscExpenses: data.settings.miscExpenses, updatedAt: incomingTime || Date.now(), pendingSync: true });
         }
+        const importedTheme=normalizeTheme(data.settings.theme);
+        const currentTheme=await WatchDB.get('settings','theme');
+        if(importedTheme && importedTheme.updatedAt>(currentTheme?.palette?.updatedAt||0))await saveThemeLocal(importedTheme);
       }
       await loadData();
       closeSheet();
@@ -5585,7 +5854,10 @@
 
       await WatchDB.clear('watches');
       await WatchDB.clear('folders');
+      const oldTheme=await WatchDB.get('settings','theme');
       await WatchDB.clear('settings');
+      if(data.settings?.theme)await saveThemeLocal(data.settings.theme);
+      else if(oldTheme)await WatchDB.put('settings',oldTheme);
       const folderIds = new Set();
       for (const f of data.folders) {
         const next = { ...f, createdAt: Number(f.createdAt) || Date.now(), updatedAt: Number(f.updatedAt) || Number(f.createdAt) || Date.now() };

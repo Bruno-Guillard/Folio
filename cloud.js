@@ -231,6 +231,13 @@ const FolioCloud = (() => {
     return Array.isArray(rows)&&rows.length===1;
   }
 
+  async function updateFolderAppearance(folderId,appearance) {
+    const rows=await jsonRequest('/rest/v1/folio_folders?select=id&id=eq.'+encodeURIComponent(folderId)+'&user_id=eq.'+encodeURIComponent(requireUserId()),{
+      method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({appearance})
+    });
+    return Array.isArray(rows)&&rows.length===1;
+  }
+
   async function upsertItem(item) {
     await jsonRequest('/rest/v1/folio_items?on_conflict=id', {
       method: 'POST',
@@ -245,6 +252,20 @@ const FolioCloud = (() => {
       headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
       body: JSON.stringify([settingsPayload(settings)])
     });
+  }
+
+  async function updateTheme(theme) {
+    const userId=requireUserId();
+    const path='/rest/v1/folio_settings?select=user_id&user_id=eq.'+encodeURIComponent(userId);
+    const patch=()=>jsonRequest(path,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({theme})});
+    let rows=await patch();
+    if(Array.isArray(rows)&&rows.length===1)return true;
+    // A brand-new account may not have a settings row yet. Insert defaults only
+    // if absent, never merge/overwrite accounting values on a concurrent insert.
+    await jsonRequest('/rest/v1/folio_settings?on_conflict=user_id',{method:'POST',headers:{Prefer:'resolution=ignore-duplicates,return=minimal,missing=default'},body:JSON.stringify([{user_id:userId,theme}])});
+    rows=await patch();
+    if(!Array.isArray(rows)||rows.length!==1)throw new Error('La palette n’a pas pu être synchronisée.');
+    return true;
   }
 
   async function getPhotoRowsForItem(itemId) {
@@ -423,8 +444,10 @@ const FolioCloud = (() => {
     getUser: () => session?.user || null,
     upsertFolder,
     updateFolderOrder,
+    updateFolderAppearance,
     upsertItem,
     upsertSettings,
+    updateTheme,
     saveItemWithPhotos,
     replaceItemPhotos,
     updatePhotoFocus,
