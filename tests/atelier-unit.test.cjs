@@ -1,6 +1,6 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const code=fs.readFileSync(__dirname+'/../app.js','utf8');
-const testCode=code.slice(0,code.indexOf("  els.backBtn.addEventListener('click'"))+'\n globalThis.test={state,workshopStatus,workshopEvents,workshopBadge,orderedWatchPhotos,workshopHtml,atelierMeasurementsHtml,moveDraftPhoto,watchProfit,totals,applyRemoteLibrary,pushPending,photoKind,hydrateImportedItem};\n})();';
+const testCode=code.slice(0,code.indexOf("  els.backBtn.addEventListener('click'"))+'\n globalThis.test={state,workshopStatus,workshopEvents,workshopBadge,orderedWatchPhotos,workshopHtml,atelierMeasurementsHtml,moveDraftPhoto,watchProfit,totals,applyRemoteLibrary,pushPending,photoKind,hydrateImportedItem,applyWorkshopEvent,workshopMoveTarget,commercialActions,folderStage,workflowFolderRank};\n})();';
 const db={folders:new Map(),watches:new Map(),settings:new Map(),syncQueue:new Map()};
 const WatchDB={
  getAll:async s=>[...db[s].values()], get:async(s,id)=>db[s].get(id),
@@ -10,7 +10,8 @@ const uploaded=[];
 const ctx={document:{getElementById:()=>({})},WatchDB,FolioCloud:{appendWorkshopEvents:async(id,es)=>uploaded.push([id,es]),downloadPhoto:async p=>new Blob([p])},console,Blob,Date,Map,Set,Math,URL,crypto, setTimeout,clearTimeout};
 vm.createContext(ctx);vm.runInContext(testCode,ctx);const t=ctx.test;
 const rp={id:'a',name:'À réparer'},sv={id:'b',name:'En vente'},sold={id:'c',name:'Vendus'};
-t.state.folders=[rp,sv,sold];
+const ready={id:'r',name:'À vendre'}, collection={id:'x',name:'Collection',includeInTotals:false};
+t.state.folders=[rp,sv,sold,ready,collection];
 const w={id:'w',folderId:'a',photos:[new Blob(['A']),new Blob(['V'])],photoKinds:['purchase','sale'],buyPrice:45,fees:3,sellPrice:null};
 assert.equal(t.workshopStatus(w),'to_repair');
 assert.equal(t.orderedWatchPhotos(w)[0].kind,'purchase');
@@ -22,6 +23,29 @@ const e2={id:'e2',phase:'intervention',status:'in_progress',notes:'Nettoyage eff
 const e3={id:'e3',phase:'final',status:'ready',notes:'Contrôles terminés',measurements:{positions:{CH:{rate:3,amplitude:245,beat_error:.2}},rdm_hours:46},occurredAt:'2026-12-03T10:00:00Z',source:'manual',pending:true};
 const ww={...w,workshopEvents:[e3,e1,e2]};
 assert.equal(t.workshopStatus(ww),'ready');
+const toReady=t.applyWorkshopEvent({...w,workshopEvents:[e1,e2]},e3);
+assert.equal(toReady.folderId,'r');
+assert.equal(toReady.id,w.id);
+assert.equal(toReady.buyPrice,w.buyPrice);
+assert.equal(toReady.photos,w.photos);
+assert.equal(t.orderedWatchPhotos(toReady)[0].kind,'sale');
+assert.equal(t.orderedWatchPhotos({...toReady,photoKinds:['purchase','unknown']})[0].kind,'purchase');
+assert(t.commercialActions(toReady,ready).includes('Annonce publiée'));
+assert(t.commercialActions(toReady,ready).includes('Enregistrer la vente'));
+const reopened={...e2,id:'e4',occurredAt:'2026-12-04T10:00:00Z'};
+assert.equal(t.applyWorkshopEvent(toReady,reopened).folderId,'a');
+assert.equal(t.applyWorkshopEvent({...toReady,folderId:'b'},reopened).folderId,'b');
+assert.equal(t.applyWorkshopEvent({...w,folderId:'x'},e3).folderId,'x');
+assert.equal(t.applyWorkshopEvent({...w,sellPrice:99},e3).folderId,'a');
+assert.equal(t.applyWorkshopEvent({...w,workshopEvents:[reopened]},e3).folderId,'a');
+assert.equal(t.workshopStatus({...w,folderId:'r'}),'ready');
+assert.equal(t.workshopStatus({...w,folderId:'b'}),'ready');
+assert.equal(t.commercialActions({...w,folderId:'a'},rp),'');
+assert(!t.commercialActions({...toReady,folderId:'b'},sv).includes('Annonce publiée'));
+ready.includeInTotals=false;
+assert.equal(t.applyWorkshopEvent(w,e3).folderId,'a');
+ready.includeInTotals=true;
+assert.deepEqual([...t.state.folders].sort((a,b)=>t.workflowFolderRank(a)-t.workflowFolderRank(b)).map(f=>f.id),['a','r','b','c','x']);
 assert.equal(t.orderedWatchPhotos(ww)[0].kind,'purchase');
 const html=t.workshopHtml(ww);
 ['Quickset difficile','Nettoyage effectué','Contrôles terminés','245°','46 h','Prête à vendre','ChatGPT','À synchroniser'].forEach(x=>assert(html.includes(x),x));
@@ -41,3 +65,4 @@ t.state.draftPhotos=[...w.photos];t.state.draftPhotoKinds=[...w.photoKinds];t.mo
  assert.equal(t.workshopStatus(local),'ready');
  console.log('OK : priorité des photos, état, journal daté, mesures, échappement HTML, maintien des bénéfices, file hors ligne, fusion cloud sans doublons, conservation des études.');
 })().catch(err=>{console.error(err);process.exit(1)});
+

@@ -1732,3 +1732,7 @@ button { -webkit-tap-highlight-color: transparent; }
 .atelier-drop-type { margin:8px 0; }
 .atelier-photo-kind { display:block; max-width:100%; width:100%; font-size:11px; margin-top:4px; border:1px solid var(--line); border-radius:6px; padding:3px 1px; background:var(--surface); }
 @media(max-width:450px){.atelier-section{padding:14px}.atelier-photo-buttons label{padding:10px 6px}.photo-preview-grid{grid-template-columns:repeat(3,minmax(0,1fr));}}
+
+
+.workflow-actions {display:flex;flex-wrap:wrap;gap:10px;margin:16px 0;}
+.workflow-actions .btn {flex:1 1 180px;}

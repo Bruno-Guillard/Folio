@@ -1,11 +1,11 @@
-const CACHE = 'folio-v6-37-carnet-atelier';
+const CACHE = 'folio-v6-38-cycle-montres';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=6.37',
-  './db.js?v=6.37',
-  './cloud.js?v=6.37',
-  './app.js?v=6.37',
+  './styles.css?v=6.38',
+  './db.js?v=6.38',
+  './cloud.js?v=6.38',
+  './app.js?v=6.38',
   './seiko-calibres.js?v=1',
   './calibre-explorer.js?v=1',
   './manifest.webmanifest',
@@ -54,3 +54,4 @@ self.addEventListener('fetch', event => {
     }))
   );
 });
+

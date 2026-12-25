@@ -58,6 +58,22 @@
 
   const workshopFolderNames = new Set(['a reparer','a preparer','a receptionner','atelier','en reparation']);
   const isWorkshopFolder = f => workshopFolderNames.has(normalizeFolderName(f?.name));
+  const folderStage = f => ({'a reparer':'repair','a vendre':'ready','en vente':'listed','vendus':'sold','vendu':'sold'}[normalizeFolderName(f?.name)] || null);
+  const stageFolder = stage => { const matches=state.folders.filter(f=>folderStage(f)===stage); return matches.length===1 ? matches[0] : null; };
+  const workflowFolderRank = f => ({repair:0,ready:1,listed:2,sold:3}[folderStage(f)] ?? (normalizeFolderName(f?.name)==='collection' ? 4 : isRepairFolder(f) ? 5 : 6));
+  function workshopMoveTarget(w, event) {
+    const source=state.folders.find(f=>f.id===w.folderId);
+    const latest=workshopEvents(w).slice().reverse().find(e=>WORKSHOP_STATES[e.status] && e.status!=='unrecorded');
+    if (!source || !event.status || latest?.id!==event.id || num(w.sellPrice)!==null) return null;
+    const target=folderStage(source)==='repair' && event.status==='ready' ? stageFolder('ready')
+      : folderStage(source)==='ready' && ['to_check','to_repair','in_progress'].includes(event.status) ? stageFolder('repair') : null;
+    return target && folderIncludedInTotals(target)===folderIncludedInTotals(source) ? target : null;
+  }
+  function applyWorkshopEvent(w,event) {
+    const next={...w,workshopEvents:[...workshopEvents(w),event]};
+    const target=workshopMoveTarget(next,event);
+    return target ? {...next,folderId:target.id,order:topOrderForFolder(target.id,w.id)} : next;
+  }
   const photoKind = k => ['purchase','sale'].includes(k) ? k : 'unknown';
   const photoKindLabel = k => ({purchase:'Achat',sale:'Vente',unknown:'Non classée'}[photoKind(k)]);
   const WORKSHOP_STATES = {
@@ -76,7 +92,7 @@
   }
   function workshopStatus(w, folder = state.folders.find(f => f.id === w?.folderId)) {
     const event = workshopEvents(w).slice().reverse().find(e => WORKSHOP_STATES[e.status] && e.status !== 'unrecorded');
-    return event?.status || (isWorkshopFolder(folder) ? (normalizeFolderName(folder.name)==='a reparer' ? 'to_repair' : 'to_check') : 'unrecorded');
+    return event?.status || (folderStage(folder)==='ready' || folderStage(folder)==='listed' ? 'ready' : isWorkshopFolder(folder) ? (folderStage(folder)==='repair' ? 'to_repair' : 'to_check') : 'unrecorded');
   }
   function workshopBadge(w, folder) {
     const [label, tone] = WORKSHOP_STATES[workshopStatus(w, folder)];
@@ -85,7 +101,7 @@
   function orderedWatchPhotos(w, folder = state.folders.find(f => f.id === w?.folderId)) {
     const prefer = isWorkshopFolder(folder) ? 'purchase' : 'sale';
     const fallback = prefer === 'purchase' ? 'sale' : 'purchase';
-    const score = kind => kind === prefer ? 0 : kind === 'unknown' ? 1 : kind === fallback ? 2 : 3;
+    const score = kind => kind === prefer ? 0 : kind === fallback ? 1 : 2;
     return (Array.isArray(w?.photos) ? w.photos : []).map((blob,index) => ({blob,index,kind:photoKind(w.photoKinds?.[index])}))
       .sort((a,b) => score(a.kind)-score(b.kind) || a.index-b.index);
   }
@@ -1352,8 +1368,8 @@
 
   function defaultFolderNamesOnly() {
     if (state.watches.length) return false;
-    if (!state.folders.length || state.folders.length > 5) return false;
-    const allowed = new Set(['en vente', 'vendus', 'collection', 'reparation', 'reparations', 'a reparer']);
+    if (!state.folders.length || state.folders.length > 6) return false;
+    const allowed = new Set(['en vente', 'vendus', 'collection', 'reparation', 'reparations', 'a reparer', 'a vendre']);
     return state.folders.every(f => allowed.has(normalizeFolderName(f.name)));
   }
 
@@ -1671,6 +1687,7 @@
       // Les bibliothèques créées avant V6.4 reçoivent automatiquement le dossier Réparation.
       await ensureRepairFolder({ sync:true });
       await ensureWorkshopFolder({ sync:true });
+      await ensureReadyFolder({ sync:true });
       await loadData();
 
       setSyncStatus('synced');
@@ -1836,7 +1853,7 @@
     const folders = await WatchDB.getAll('folders');
     if (folders.length) return;
     const now = Date.now();
-    const defaults = ['À réparer', 'En vente', 'Vendus', 'Collection', 'Réparation'];
+    const defaults = ['À réparer', 'À vendre', 'En vente', 'Vendus', 'Collection', 'Réparation'];
     for (let i = 0; i < defaults.length; i++) {
       await WatchDB.put('folders', {
         id: newUuid(),
@@ -1879,8 +1896,17 @@
     if (sync && FolioCloud.isSignedIn()) await syncFolderRecord(folder, { quiet:true });
   }
 
+  async function ensureReadyFolder({ sync=true } = {}) {
+    const folders = await WatchDB.getAll('folders');
+    if (folders.some(f=>folderStage(f)==='ready')) return;
+    const now=Date.now(), source=folders.find(f=>folderStage(f)==='repair');
+    const folder={id:newUuid(),name:'À vendre',order:folders.length,includeInTotals:source?.includeInTotals!==false,createdAt:now,updatedAt:now,pendingSync:true};
+    await WatchDB.put('folders',folder);
+    if (sync && FolioCloud.isSignedIn()) await syncFolderRecord(folder,{quiet:true});
+  }
+
   async function loadData() {
-    state.folders = (await WatchDB.getAll('folders')).sort((a,b) => a.createdAt - b.createdAt);
+    state.folders = (await WatchDB.getAll('folders')).sort((a,b) => workflowFolderRank(a)-workflowFolderRank(b) || a.createdAt - b.createdAt);
     state.watches = (await WatchDB.getAll('watches')).sort((a,b) => b.createdAt - a.createdAt);
     const settings = await WatchDB.get('settings', 'main');
     state.miscExpenses = Number(settings?.miscExpenses) || 0;
@@ -3875,6 +3901,7 @@
     const positionFields = positions.map((p,i)=>'<div class="atelier-position"><strong>'+esc(p)+'</strong><div class="atelier-measure-fields">'+numberField('atelierRate'+i,'Marche (s/j)')+numberField('atelierAmp'+i,'Amplitude (°)',0,360)+numberField('atelierBE'+i,'BE (ms)',0,20)+'</div></div>').join('');
     openSheet('<h2 class="sheet-title">Carnet d’atelier</h2><form id="atelierForm" class="form"><div class="field"><label>Phase</label><select id="atelierPhase">'+Object.entries(WORKSHOP_PHASES).map(([k,v])=>'<option value="'+k+'" '+(k===defaultPhase?'selected':'')+'>'+esc(v)+'</option>').join('')+'</select></div>'+
       '<div class="field"><label>État après ce suivi</label><select id="atelierStatus"><option value="">Inchangé</option>'+Object.entries(WORKSHOP_STATES).filter(([k])=>k!=='unrecorded').map(([k,v])=>'<option value="'+k+'">'+esc(v[0])+'</option>').join('')+'</select></div>'+
+      '<div class="login-note">La validation « Prête à vendre » déplace une montre de À réparer vers À vendre. Un nouveau problème peut la ramener à l’atelier.</div>'+
       '<div class="field"><label>Date et heure</label><input id="atelierDate" type="datetime-local" value="'+localNow+'" required></div>'+
       '<div class="field"><label>Constat, travaux ou contrôles</label><textarea id="atelierNotes" placeholder="Problème observé, travail effectué, résultat des essais…"></textarea></div>'+
       '<details class="atelier-details" open><summary>Mesures timegrapher</summary>'+positionFields+'</details>'+
@@ -3911,10 +3938,47 @@
         const current = await WatchDB.get('watches',watchId);
         if (!current) return alert('Cette fiche n’est plus disponible. Resynchronise Folio.');
         const event = {id:newUuid(),phase,status,notes,measurements,occurredAt:occurredAt.toISOString(),createdAt:new Date().toISOString(),source:'manual',pending:true};
-        await WatchDB.put('watches',{...current,workshopEvents:[...workshopEvents(current),event]});
-        await loadData(); closeSheet(); render(); toast('Suivi ajouté au carnet d’atelier');
+        const next=applyWorkshopEvent(current,event);
+        await WatchDB.put('watches',next);
+        await loadData(); closeSheet(); render();
+        toast(next.folderId!==current.folderId ? 'Suivi ajouté · déplacée dans « '+state.folders.find(f=>f.id===next.folderId)?.name+' »' : 'Suivi ajouté au carnet d’atelier');
       } catch (err) { console.error(err); alert('Impossible d’enregistrer ce suivi.'); return; }
       finally { state.workshopSaving = false; }
+      if (FolioCloud.isSignedIn()) syncNow({silent:true});
+    });
+  }
+
+  function commercialActions(w, folder) {
+    const stage=folderStage(folder);
+    if (num(w.sellPrice)!==null) return '';
+    const actions=[];
+    if (stage==='ready' && workshopStatus(w,folder)==='ready' && stageFolder('listed'))
+      actions.push('<button class="btn primary" data-action="mark-listed">Annonce publiée</button>');
+    if (stage==='ready' || stage==='listed') {
+      if (stageFolder('sold')) actions.push('<button class="btn secondary" data-action="mark-sold">Enregistrer la vente</button>');
+    }
+    return actions.length ? '<div class="workflow-actions">'+actions.join('')+'</div>' : '';
+  }
+  function showCommercialMove(watchId, action) {
+    const w=state.watches.find(x=>x.id===watchId);
+    if (!w) return;
+    const stage=folderStage(state.folders.find(f=>f.id===w.folderId));
+    const sold=action==='sold';
+    const target=stageFolder(sold?'sold':'listed');
+    if (!target || num(w.sellPrice)!==null || (sold ? !['ready','listed'].includes(stage) : stage!=='ready' || workshopStatus(w)!=='ready')) return;
+    openSheet(`<h2 class="sheet-title">${sold?'Enregistrer la vente':'Annonce publiée'}</h2><form id="commercialMoveForm" class="form"><p>${esc(w.name)} · Déplacer dans « ${esc(target.name)} ».</p>${sold?'<div class="field"><label for="realSalePrice">Prix de vente réel (€)</label><input id="realSalePrice" type="number" step="0.01" min="0" inputmode="decimal" required></div>':'<div class="login-note">Confirme que ton annonce est déjà en ligne. Folio ne publie pas l’annonce à ta place.</div>'}<div class="form-actions"><button type="button" class="btn secondary" data-close>Annuler</button><button type="submit" class="btn primary">${sold?'Confirmer la vente':'Confirmer la publication'}</button></div></form>`);
+    const q=s=>els.sheetContent.querySelector(s);
+    q('[data-close]').addEventListener('click',closeSheet);
+    q('#commercialMoveForm').addEventListener('submit',async e=>{
+      e.preventDefault();
+      if (state.syncBusy || state.workshopSaving) return alert('Une synchronisation est en cours. Réessaie dans quelques instants.');
+      const current=await WatchDB.get('watches',watchId);
+      if (!current || current.folderId!==w.folderId || current.updatedAt!==w.updatedAt || num(current.sellPrice)!==null || (!sold && workshopStatus(current)!=='ready')) return alert('La fiche a changé. Ferme cette fenêtre et réessaie.');
+      const price=sold?num(q('#realSalePrice').value):null;
+      if (sold && (price===null || !Number.isFinite(price) || price<0)) return alert('Indique le prix de vente réel.');
+      const next={...current,folderId:target.id,sellPrice:price,order:topOrderForFolder(target.id,current.id),updatedAt:Date.now(),pendingSync:current.pendingSync==='full' || current.pendingSync===true ? 'full':'meta'};
+      await WatchDB.put('watches',next);
+      await loadData();closeSheet();render();toast(sold?'Vente enregistrée':'Annonce classée dans En vente');
       if (FolioCloud.isSignedIn()) syncNow({silent:true});
     });
   }
@@ -3977,7 +4041,7 @@
         </div>`;
     }
 
-    if (!repair) html += workshopHtml(w);
+    if (!repair) html += commercialActions(w,folder) + workshopHtml(w);
     html += `
       <div class="detail-actions">
         <button class="btn secondary" data-action="edit-watch">Modifier</button>
@@ -4031,6 +4095,8 @@
     document.querySelectorAll('[data-action="open-history"]').forEach(el => el.addEventListener('click', () => setView('history')));
     document.querySelectorAll('[data-action="folder-menu"]').forEach(el => el.addEventListener('click', showFolderMenu));
     document.querySelectorAll('[data-action="workshop-add"]').forEach(el => el.addEventListener('click', () => showWorkshopForm(state.view.id)));
+    document.querySelectorAll('[data-action="mark-listed"]').forEach(el => el.addEventListener('click', () => showCommercialMove(state.view.id,'listed')));
+    document.querySelectorAll('[data-action="mark-sold"]').forEach(el => el.addEventListener('click', () => showCommercialMove(state.view.id,'sold')));
     document.querySelectorAll('[data-action="edit-watch"]').forEach(el => el.addEventListener('click', () => showWatchForm(state.view.id)));
     document.querySelectorAll('[data-action="delete-watch"]').forEach(el => el.addEventListener('click', deleteCurrentWatch));
     const miscInput = document.getElementById('miscExpensesInput');
@@ -4075,6 +4141,7 @@
       e.preventDefault();
       const name = els.sheetContent.querySelector('#folderName').value.trim();
       if (!name) return;
+      if (state.folders.some(f=>normalizeFolderName(f.name)===normalizeFolderName(name) || (folderStage(f) && folderStage(f)===folderStage({name})))) return alert('Ce dossier existe déjà.');
       const now = Date.now();
       const folder = { id: newUuid(), name, order: state.folders.length, includeInTotals: true, createdAt: now, updatedAt: now, pendingSync: true };
       await WatchDB.put('folders', folder);
@@ -4087,6 +4154,7 @@
     const folder = state.folders.find(f => f.id === state.view.id);
     if (!folder) return;
     const repair = isRepairFolder(folder);
+    const managed=!!folderStage(folder);
     openSheet(`
       <h2 class="sheet-title">${esc(folder.name)}</h2>
       <div class="sheet-list">
@@ -4094,7 +4162,7 @@
           <div><strong>Inclure dans les totaux généraux</strong><small>${repair ? 'Coûts, recettes de réparation, bénéfice et trésorerie de l’accueil.' : 'Achat, recette, bénéfice et trésorerie de l’accueil.'}</small></div>
           <input type="checkbox" data-act="include-totals" ${folder.includeInTotals === false ? '' : 'checked'}>
         </label>
-        ${repair ? '<div class="system-folder-note">Dossier spécial Folio : affichage en liste, sans photos.</div>' : `
+        ${repair ? '<div class="system-folder-note">Dossier spécial Folio : affichage en liste, sans photos.</div>' : managed ? '<div class="system-folder-note">Dossier lié au cycle de vie des montres.</div>' : `
           <button class="sheet-action" data-act="rename">Renommer le dossier</button>
           <button class="sheet-action danger" data-act="delete">Supprimer le dossier</button>
         `}
@@ -4103,7 +4171,7 @@
       await setFolderIncludedInTotals(folder.id, e.target.checked, { rerender:true });
       toast(e.target.checked ? 'Dossier inclus dans les totaux' : 'Dossier exclu des totaux');
     });
-    if (!repair) {
+    if (!repair && !managed) {
       els.sheetContent.querySelector('[data-act="rename"]').addEventListener('click', () => showRenameFolder(folder));
       els.sheetContent.querySelector('[data-act="delete"]').addEventListener('click', () => deleteFolder(folder));
     }
@@ -4121,6 +4189,7 @@
       e.preventDefault();
       const name = els.sheetContent.querySelector('#renameFolderName').value.trim();
       if (!name) return;
+      if (state.folders.some(f=>f.id!==folder.id && (normalizeFolderName(f.name)===normalizeFolderName(name) || (folderStage(f) && folderStage(f)===folderStage({name}))))) return alert('Ce dossier existe déjà.');
       const next = { ...folder, name, updatedAt: Date.now(), pendingSync: true };
       await WatchDB.put('folders', next);
       await loadData(); closeSheet(); render(); toast('Dossier renommé');
@@ -4237,7 +4306,8 @@
     state.draftPhotoKinds = state.draftPhotos.map((_,i)=>photoKind(w?.photoKinds?.[i]));
     state.draftPhotosDirty = false;
     state.draftBaseUpdatedAt = w?.updatedAt ?? null;
-    const folderId = w?.folderId || (state.view.type === 'folder' ? state.view.id : state.folders[0].id);
+    const folderId = w?.folderId || (state.view.type === 'folder' ? state.view.id : (stageFolder('repair') || state.folders[0]).id);
+    state.draftBaseFolderId = w?.folderId || null;
     openSheet(`
       <h2 class="sheet-title">${w ? 'Modifier l’objet' : 'Ajouter un objet'}</h2>
       <form id="watchForm" class="form">
@@ -4489,12 +4559,24 @@
       return;
     }
 
+    if (state.syncBusy) return alert('Une synchronisation est en cours. Réessaie dans quelques instants.');
+    if (old && old.folderId !== state.draftBaseFolderId) return alert('Le dossier de cette montre a changé depuis l’ouverture. Ferme et rouvre la fiche.');
     if (old && state.draftPhotosDirty && old.updatedAt !== state.draftBaseUpdatedAt) {
       alert('Cette fiche a été synchronisée depuis l’ouverture. Ferme et rouvre la fiche avant de modifier ses photos, afin de ne pas perdre de nouvelles données.');
       return;
     }
     const destinationFolderId = q('#watchFolder').value;
     const movedToAnotherFolder = !!old && old.folderId !== destinationFolderId;
+    const destination=state.folders.find(f=>f.id===destinationFolderId);
+    const stage=folderStage(destination);
+    const sellPrice=num(q('#sellPrice').value);
+    if (stage==='sold' && sellPrice===null) return alert('Renseigne le prix de vente réel pour classer cette montre dans Vendus.');
+    if (['repair','ready','listed'].includes(stage) && sellPrice!==null) return alert('Le prix de vente réel doit rester vide tant que la montre n’est pas vendue. Pour le prix de l’annonce, utilise Prix demandé.');
+    const previousStatus=old ? workshopStatus(old) : 'unrecorded';
+    const targetStatus=stage==='repair' ? 'to_repair' : ['ready','listed'].includes(stage) ? 'ready' : null;
+    const changeStatus=(movedToAnotherFolder || !old) && targetStatus && previousStatus!==targetStatus;
+    if (changeStatus && old && targetStatus==='ready' && !confirm('Classer cette montre comme prête à vendre ? Cela ne renseigne aucune mesure technique.')) return;
+    const stageEvent=changeStatus ? {id:newUuid(),phase:'status',status:targetStatus,notes:'Classement manuel dans « '+destination.name+' ».',measurements:{},occurredAt:new Date().toISOString(),createdAt:new Date().toISOString(),source:'manual',pending:true} : null;
     const photosChanged = !old || state.draftPhotosDirty || old.pendingSync === 'full' || old.pendingSync === true;
     const data = {
       ...(old || {}),
@@ -4506,9 +4588,10 @@
       description: q('#watchDescription').value.trim(),
       buyPrice: num(q('#buyPrice').value),
       fees: num(q('#fees').value),
-      sellPrice: num(q('#sellPrice').value),
+      sellPrice,
       photos: !old || state.draftPhotosDirty ? [...state.draftPhotos] : old.photos || [],
       photoKinds: !old || state.draftPhotosDirty ? [...state.draftPhotoKinds] : old.photoKinds || [],
+      workshopEvents: [...workshopEvents(old), ...(stageEvent ? [stageEvent] : [])],
       order: old && old.folderId === destinationFolderId ? old.order : topOrderForFolder(destinationFolderId, old?.id || null),
       createdAt: old?.createdAt || Date.now(),
       updatedAt: Date.now(),
@@ -4520,7 +4603,7 @@
     closeSheet();
     setView('watch', id);
     toast(old ? (movedToAnotherFolder ? 'Objet déplacé' : 'Objet modifié') : 'Objet ajouté');
-    syncItemRecord(data, { full:photosChanged, quiet:true }).then(loadData).catch(console.error);
+    if (FolioCloud.isSignedIn()) syncNow({silent:true});
   }
 
   async function deleteCurrentWatch() {
@@ -4935,6 +5018,7 @@
       if (!state.folders.length) await initDefaults();
       await ensureRepairFolder({ sync:false });
       await ensureWorkshopFolder({ sync:false });
+      await ensureReadyFolder({ sync:false });
       await loadData();
       setSyncStatus('local');
       render();
@@ -4952,3 +5036,4 @@
     if (document.visibilityState === 'visible' && navigator.onLine && FolioCloud.isSignedIn()) syncNow({ silent:true });
   }, 60000);
 })();
+
