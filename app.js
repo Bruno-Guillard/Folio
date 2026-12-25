@@ -1920,28 +1920,31 @@
     const misc = Number(state.miscExpenses) || 0;
     const treasury = t.sell - t.buy - t.fees - misc;
     return `
-      <section class="summary home-summary">
-        <div class="summary-title">Total général</div>
-        <div class="summary-grid summary-grid-home-primary">
+      <h2 class="home-account-heading">Total général</h2>
+      <section class="summary home-summary" aria-label="Total général">
+        <div class="home-ledger-primary">
+          <div class="metric">
+            <div class="metric-label">Bénéfice réalisé</div>
+            <div class="metric-value ${profitClass(t.profit)}">${euro(t.profit)}</div>
+          </div>
+          <div class="metric treasury-block">
+            <div class="metric-label">Trésorerie</div>
+            <div class="metric-value ${profitClass(treasury)}">${euro(treasury)}</div>
+          </div>
+        </div>
+        <div class="home-ledger-secondary">
           <div class="metric"><div class="metric-label">Achat</div><div class="metric-value">${euro(t.buy)}</div></div>
           <div class="metric"><div class="metric-label">Recette</div><div class="metric-value">${euro(t.sell)}</div></div>
-          <div class="metric"><div class="metric-label">Bénéfice</div><div class="metric-value ${profitClass(t.profit)}">${euro(t.profit)}</div></div>
-        </div>
-        <div class="home-secondary-row">
-          <div class="secondary-metric misc-expense-block">
-            <label class="secondary-label" for="miscExpensesInput">Frais divers</label>
+          <div class="metric misc-expense-block">
+            <label class="metric-label" for="miscExpensesInput">Frais divers</label>
             <div class="misc-expense-input-wrap">
               <input id="miscExpensesInput" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(String(misc))}" aria-label="Frais divers">
               <span>€</span>
             </div>
           </div>
-          <div class="secondary-metric treasury-block">
-            <div class="secondary-label">Trésorerie</div>
-            <div class="secondary-value ${profitClass(treasury)}">${euro(treasury)}</div>
-          </div>
         </div>
-        <div class="treasury-hint">Trésorerie = recettes − achats − frais des fiches − frais divers</div>
-      </section>`;
+      </section>
+      <div class="treasury-hint home-treasury-note">Trésorerie = recettes − achats − frais des fiches − frais divers</div>`;
   }
 
   async function initDefaults() {
@@ -2157,14 +2160,15 @@
     const repair = isRepairFolder(f);
     const included = folderIncludedInTotals(f);
     const includeLabel = 'Inclure dans les totaux : ' + f.name;
+    const visualStage = folderStage(f) || (normalizeFolderName(f.name) === 'collection' ? 'collection' : repair ? 'service' : 'custom');
     return `
-      <div class="folder-card ${included ? '' : 'excluded-from-totals'} ${repair ? 'repair-folder-card' : ''}" data-folder-row="${esc(f.id)}">
+      <div class="folder-card ${included ? '' : 'excluded-from-totals'} ${repair ? 'repair-folder-card' : ''}" data-folder-stage="${visualStage}" data-folder-row="${esc(f.id)}">
         <button type="button" class="folder-card-open" data-folder-id="${esc(f.id)}" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" title="Appui prolongé puis glisser pour réorganiser">
-          <div class="folder-top"><div class="folder-name">${esc(f.name)}</div><span class="folder-count">${fw.length}</span></div>
+          <div class="folder-top"><div class="folder-name">${esc(f.name)}</div><span class="folder-count">${fw.length} objet${fw.length > 1 ? 's' : ''}</span></div>
           <div class="folder-stats">
-            <div class="stat-row"><span>${repair ? 'Coût' : 'Achat'}</span><strong>${euro(ft.buy)}</strong></div>
-            <div class="stat-row"><span>${repair ? 'Recette' : 'Vente'}</span><strong>${euro(ft.sell)}</strong></div>
-            <div class="stat-row"><span>Bénéfice</span><strong class="${profitClass(ft.profit)}">${euro(ft.profit)}</strong></div>
+            <div class="stat-row" data-zero="${ft.buy === 0}"><span>${repair ? 'Coût' : 'Achat'}</span><strong>${euro(ft.buy)}</strong></div>
+            <div class="stat-row" data-zero="${ft.sell === 0}"><span>${repair ? 'Recette' : 'Vente'}</span><strong>${euro(ft.sell)}</strong></div>
+            <div class="stat-row" data-zero="${ft.profit === 0}"><span>Bénéfice</span><strong class="${profitClass(ft.profit)}">${euro(ft.profit)}</strong></div>
           </div>
         </button>
         <label class="folder-total-toggle" title="${esc(includeLabel)}">
@@ -2323,7 +2327,7 @@
     if (!state.folders.length) {
       html += `<div class="empty"><span class="big">⌁</span>Aucun dossier pour le moment.</div>`;
     } else {
-      html += `<div class="folder-grid" data-folder-grid>`;
+      html += `<div class="folder-column-head" aria-hidden="true"><div class="folder-column-labels"><span>Nom</span><span>Achat / coût</span><span>Recette</span><span>Bénéfice</span></div><span class="folder-total-heading">Total</span></div><div class="folder-grid" data-folder-grid>`;
       for (const f of state.folders) {
         const fw = state.watches.filter(w => w.folderId === f.id);
         html += folderRowHtml(f, fw);
@@ -2334,6 +2338,7 @@
     const soldFolder = state.folders.find(isSoldFolder);
     const soldCount = state.watches.filter(w => studyHasContent(w.study)).length;
     html += `
+      <h2 class="home-documentation-heading">Documentation</h2>
       <section class="brands-entry-wrap">
         <button class="brands-entry" data-action="open-brands">
           <div class="brands-entry-icon">M</div>
