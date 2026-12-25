@@ -1,8 +1,8 @@
-const CACHE = 'folio-v6-56-saira-smaller';
+const CACHE = 'folio-v6-57-snow-relief';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=6.56',
+  './styles.css?v=6.57',
   './assets/snow-crystal.webp?v=2',
   './assets/saira-expanded-bold-italic.woff',
   './db.js?v=6.47',

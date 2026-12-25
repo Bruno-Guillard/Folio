@@ -2395,6 +2395,22 @@ body, .theme-preview {
   background-image:url("./assets/snow-crystal.webp?v=2");
   background-repeat:repeat;
   background-size:384px 384px;
+  position:relative;
+  isolation:isolate;
+}
+/* A second, aligned translucent relief pass boosts the same grain without
+   recoloring the chosen background, obscuring cards or enlarging crystals. */
+body::before, .theme-preview::before {
+  content:"";
+  position:absolute;
+  inset:0;
+  z-index:-1;
+  pointer-events:none;
+  background-image:inherit;
+  background-size:inherit;
+  background-repeat:inherit;
+  border-radius:inherit;
+  opacity:.38;
 }
 
 /* Dial typography — original precision-inspired treatment, not a copied mark.
