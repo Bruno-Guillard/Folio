@@ -2227,7 +2227,7 @@ body:has(.home-summary) .sync-badge.synced {
 }
 
 /* Folder appearance: editable thumbnails and individual, restrained accent lines. */
-.main:has(.home-summary) {--folder-avatar-column:40px}
+.main:has(.home-summary) {--folder-avatar-column:54px}
 .main:has(.home-summary) :is(.folder-card,.folder-column-head) {
   grid-template-columns:var(--folder-avatar-column) minmax(0,1fr) var(--folder-toggle-width);
 }
@@ -2243,17 +2243,22 @@ body:has(.home-summary) .sync-badge.synced {
 .main:has(.home-summary) .folder-card-open {padding-left:2px}
 .main:has(.home-summary) .folder-column-labels {padding-left:2px}
 .folder-avatar-button {
-  appearance:none;border:0;background:transparent;display:grid;place-items:center;
-  padding:4px 1px 4px 6px;cursor:pointer;min-width:0;color:#52605a;
+  appearance:none;border:0;background:transparent;display:block;position:relative;align-self:stretch;
+  padding:0;cursor:pointer;min-width:0;min-height:0;color:#52605a;
   border-radius:7px;
 }
 .folder-avatar {
   width:30px;height:30px;border:1px solid #e0e5e2;border-radius:7px;
   background:#f3f5f4;color:#596962;display:grid;place-items:center;overflow:hidden;
-  flex:0 0 auto;
+  flex:0 0 auto;position:relative;
+}
+/* The picture takes the height of the existing compact row, without increasing it. */
+.folder-avatar-button > .folder-avatar {
+  position:absolute;inset:2px 3px 2px 7px;width:auto;height:auto;min-width:0;min-height:0;
+  border-radius:6px;
 }
 .folder-avatar svg {width:19px;height:19px;display:block}
-.folder-avatar img {display:block;width:100%;height:100%;object-fit:contain;background:#fff}
+.folder-avatar img {position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover;object-position:center;background:#fff}
 .folder-avatar-button:hover .folder-avatar {border-color:#9caca4;background:#e8eeea}
 .folder-avatar-button:active .folder-avatar {background:#dce7df}
 .folder-avatar-button:focus-visible {outline:2px solid var(--accent);outline-offset:-3px}
@@ -2283,17 +2288,15 @@ body:has(.home-summary) .sync-badge.synced {
 .appearance-color-row [data-reset-color] {margin-left:auto;font-size:12px;color:var(--folio-primary-ink,var(--accent));white-space:nowrap}
 .appearance-error {font-size:12px;color:var(--loss);margin:0}
 @media(min-width:650px) {
-  .main:has(.home-summary){--folder-avatar-column:56px}
-  .folder-avatar-button {padding-left:7px}
+  .main:has(.home-summary){--folder-avatar-column:64px}
   .folder-avatar {width:36px;height:36px;border-radius:8px}
   .folder-avatar svg {width:22px;height:22px}
   .main:has(.home-summary) .folder-card-open,.main:has(.home-summary) .folder-column-labels {padding-left:3px}
 }
 @media(max-width:365px) {
-  .main:has(.home-summary){--folder-avatar-column:34px}
-  .folder-avatar-button {padding-left:5px}
+  .main:has(.home-summary){--folder-avatar-column:48px}
   .folder-avatar {width:25px;height:25px;border-radius:5px}
-  .folder-avatar svg {width:16px;height:16px}
+  .folder-avatar svg {width:18px;height:18px}
 }
 
 /* User palette: four independent values; display text is contrast-adjusted. */
@@ -2389,7 +2392,7 @@ input[type=checkbox],input[type=radio] {accent-color:var(--accent)}
 /* Original fine snow-dial relief. Transparent monochrome highlights and shadows
    sit over the chosen background; cards, controls and watch images stay solid. */
 body, .theme-preview {
-  background-image:url("./assets/snow-crystal.webp");
+  background-image:url("./assets/snow-crystal.webp?v=2");
   background-repeat:repeat;
   background-size:384px 384px;
 }
