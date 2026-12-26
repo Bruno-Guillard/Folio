@@ -2650,14 +2650,6 @@ html[data-folder-images="hidden"] .theme-preview-folder>span {display:none}
 
 /* Folio's dial signature: applied index details, not a literal watch face.
    The folder accent remains the user's chosen colour. No layout or data changes. */
-body:has(.home-summary) .brand {
-  font-family:var(--dial-folder-type);
-  font-style:italic;
-  font-weight:700;
-  letter-spacing:.045em;
-  font-size:clamp(20px,5.7vw,25px);
-  line-height:1;
-}
 .main:has(.home-summary) :is(.home-account-heading,.home-folders-head .section-title,.home-documentation-heading)::before {
   content:"";
   display:inline-block;
@@ -2690,7 +2682,6 @@ body:has(.home-summary) .brand {
   }
 }
 @media(max-width:365px) {
-  body:has(.home-summary) .brand {font-size:19px}
   .main:has(.home-summary) :is(.home-account-heading,.home-folders-head .section-title,.home-documentation-heading)::before {
     margin-right:6px;
   }
