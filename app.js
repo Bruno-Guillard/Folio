@@ -1460,18 +1460,24 @@
     state.lastSyncError = error || '';
     if (!els.syncBadge) return;
     els.syncBadge.className = `sync-badge ${status}`;
+    els.syncBadge.disabled = status === 'syncing';
+    els.syncBadge.setAttribute('aria-busy', String(status === 'syncing'));
     if (status === 'syncing') {
       els.syncBadge.innerHTML = '<span class="sync-progress">Sync</span>';
       els.syncBadge.title = 'Synchronisation en cours';
+      els.syncBadge.setAttribute('aria-label', 'Synchronisation en cours');
     } else if (status === 'synced') {
       els.syncBadge.textContent = 'Synchronisé';
-      els.syncBadge.title = 'Bibliothèque synchronisée';
+      els.syncBadge.title = 'Actualiser les montres';
+      els.syncBadge.setAttribute('aria-label', 'Actualiser Folio — dernier échange réussi');
     } else if (status === 'error') {
       els.syncBadge.textContent = 'À synchroniser';
-      els.syncBadge.title = error || 'Synchronisation incomplète';
+      els.syncBadge.title = 'Réessayer la synchronisation' + (error ? ' : ' + error : '');
+      els.syncBadge.setAttribute('aria-label', 'Réessayer la synchronisation');
     } else {
       els.syncBadge.textContent = 'Local';
-      els.syncBadge.title = 'Données locales — connexion Folio inactive';
+      els.syncBadge.title = 'Connecter Folio à ta bibliothèque';
+      els.syncBadge.setAttribute('aria-label', 'Activer la synchronisation');
     }
   }
 
@@ -5935,7 +5941,7 @@
     } else setView('home');
   });
   els.menuBtn.addEventListener('click', showMainMenu);
-  els.syncBadge?.addEventListener('click', showSyncMenu);
+  els.syncBadge?.addEventListener('click', refreshFromBadge);
   els.fab.addEventListener('click', () => showWatchForm());
   els.sheetBackdrop.addEventListener('click', closeSheet);
   els.backupFile.addEventListener('change', e => {
@@ -5975,14 +5981,34 @@
   })();
 
   window.addEventListener('resize',()=>{bindFocusedImages(els.main);bindFocusedImages(els.sheetContent);});
+  // Refresh only on opening/resuming, on user request, or after a local save.
+  // Never poll, and do not refresh in the middle of an editor or a drag.
+  function canRefreshLibrary() {
+    return els.sheet.classList.contains('hidden') &&
+      !document.activeElement?.matches?.('input, textarea, select, [contenteditable="true"]') &&
+      !state.syncBusy && state.syncStatus !== 'syncing' && !state.workshopSaving &&
+      !state.folderDragActive && !state.folderOrderSaving &&
+      !state.folderAppearanceSaving && !state.themeSaving;
+  }
+
+  async function refreshFromBadge() {
+    if (!FolioCloud.isSignedIn()) return showLoginSheet();
+    if (state.syncBusy || state.syncStatus === 'syncing') return;
+    if (!navigator.onLine) return toast('Hors connexion · actualisation indisponible');
+    if (!canRefreshLibrary()) return toast('Termine tes modifications avant d’actualiser');
+    await syncNow({ silent:false });
+  }
+
+  function refreshOnForeground() {
+    if (document.visibilityState !== 'visible' || !navigator.onLine ||
+        !FolioCloud.isSignedIn() || !canRefreshLibrary()) return;
+    return syncNow({ silent:true });
+  }
+
+  // A return of the network may be the first chance to send an offline edit.
   window.addEventListener('online', () => {
-    if (FolioCloud.isSignedIn()) syncNow({ silent:true });
+    if (state.syncStatus === 'error') refreshOnForeground();
   });
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && FolioCloud.isSignedIn()) syncNow({ silent:true });
-  });
-  setInterval(() => {
-    if (document.visibilityState === 'visible' && navigator.onLine && FolioCloud.isSignedIn()) syncNow({ silent:true });
-  }, 60000);
+  document.addEventListener('visibilitychange', refreshOnForeground);
 })();
 

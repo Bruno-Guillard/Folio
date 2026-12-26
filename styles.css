@@ -2686,3 +2686,21 @@ html[data-folder-images="hidden"] .theme-preview-folder>span {display:none}
     margin-right:6px;
   }
 }
+
+/* The existing compact sync status is also the manual refresh control. */
+.sync-badge:is(.synced,.error)::before {
+  content:"\\21BB";
+  display:inline-block;
+  width:auto;
+  height:auto;
+  margin-right:4px;
+  border-radius:0;
+  background:none;
+  color:currentColor;
+  font-size:14px;
+  font-weight:600;
+  line-height:1;
+  vertical-align:-1px;
+}
+.sync-badge:focus-visible {outline:1px solid var(--accent);outline-offset:3px}
+.sync-badge:disabled {cursor:wait}
