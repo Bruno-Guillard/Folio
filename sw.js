@@ -1,8 +1,8 @@
-const CACHE = 'folio-v6-64-snow-dial-icon';
+const CACHE = 'folio-v6-65-applied-indices';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=6.63',
+  './styles.css?v=6.65',
   './assets/snow-crystal.webp?v=2',
   './assets/saira-expanded-bold-italic.woff',
   './db.js?v=6.47',

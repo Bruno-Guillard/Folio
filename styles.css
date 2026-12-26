@@ -2647,3 +2647,51 @@ html[data-folder-images="hidden"] .theme-preview-folder>span {display:none}
 @media(min-width:650px) {
   .main:has(.home-summary) .home-folders-head {margin-top:42px}
 }
+
+/* Folio's dial signature: applied index details, not a literal watch face.
+   The folder accent remains the user's chosen colour. No layout or data changes. */
+body:has(.home-summary) .brand {
+  font-family:var(--dial-folder-type);
+  font-style:italic;
+  font-weight:700;
+  letter-spacing:.045em;
+  font-size:clamp(20px,5.7vw,25px);
+  line-height:1;
+}
+.main:has(.home-summary) :is(.home-account-heading,.home-folders-head .section-title,.home-documentation-heading)::before {
+  content:"";
+  display:inline-block;
+  vertical-align:-1px;
+  width:5px;
+  height:12px;
+  margin-right:8px;
+  border-radius:1px;
+  background:linear-gradient(90deg,#f3f4f3 0%,#b4b8b6 21%,#39413e 25%,#39413e 70%,#909693 75%,#dce0dd 100%);
+  box-shadow:0 1px 1px #18201b25;
+  pointer-events:none;
+}
+.main:has(.home-summary) .folder-card::before {
+  --folder-index:var(--folder-custom-color,var(--folder-status,#b3beb8));
+  background:var(--folder-index);
+  background:linear-gradient(90deg,
+    color-mix(in srgb,var(--folder-index) 65%,white) 0%,
+    color-mix(in srgb,var(--folder-index) 65%,white) 18%,
+    var(--folder-index) 24%,
+    var(--folder-index) 76%,
+    color-mix(in srgb,var(--folder-index) 80%,black) 82%,
+    color-mix(in srgb,var(--folder-index) 80%,black) 100%);
+  border-radius:1px;
+  box-shadow:1px 1px 1px #18201b12;
+}
+@media(min-width:650px) {
+  .main:has(.home-summary) :is(.home-account-heading,.home-folders-head .section-title,.home-documentation-heading)::before {
+    height:13px;
+    margin-right:9px;
+  }
+}
+@media(max-width:365px) {
+  body:has(.home-summary) .brand {font-size:19px}
+  .main:has(.home-summary) :is(.home-account-heading,.home-folders-head .section-title,.home-documentation-heading)::before {
+    margin-right:6px;
+  }
+}
