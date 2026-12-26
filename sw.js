@@ -1,13 +1,13 @@
-const CACHE = 'folio-v6-67-refresh-on-demand';
+const CACHE = 'folio-v6-68-floating-ledger';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=6.67',
+  './styles.css?v=6.68',
   './assets/snow-crystal.webp?v=2',
   './assets/saira-expanded-bold-italic.woff',
   './db.js?v=6.47',
   './cloud.js?v=6.50',
-  './app.js?v=6.59',
+  './app.js?v=6.60',
   './folio-export.js?v=3',
   './seiko-calibres.js?v=1',
   './calibre-explorer.js?v=1',

@@ -2074,7 +2074,6 @@
     const misc = Number(state.miscExpenses) || 0;
     const treasury = (cents(t.sell)-cents(t.cost)-cents(misc))/100;
     return `
-      <h2 class="home-account-heading">Total général</h2>
       <section class="summary home-summary" aria-label="Total général">
         <div class="home-ledger-primary">
           <div class="metric">
@@ -2395,7 +2394,8 @@
     function autoScroll(){
       scrollFrame=0;
       const g=gesture;if(!g?.active)return;
-      const top=Math.max(85,document.querySelector('.topbar')?.getBoundingClientRect().bottom||0);
+      const top=Math.max(85,document.querySelector('.topbar')?.getBoundingClientRect().bottom||0,
+        (document.querySelector('.home-summary')?.getBoundingClientRect().bottom||0)+4);
       const bottom=window.innerHeight;
       const delta=g.y<top+28?-Math.min(14,(top+28-g.y)/3):g.y>bottom-45?Math.min(14,(g.y-(bottom-45))/3):0;
       if(!delta)return;
@@ -2481,7 +2481,7 @@
     els.fab.classList.add('hidden');
     const t = totals(watchesIncludedInGeneralTotals());
     let html = homeSummaryHtml(t);
-    html += `<div class="section-head home-folders-head"><div class="section-title">Dossiers</div><div class="home-folder-actions"><button type="button" class="text-btn" data-action="new-folder" aria-label="Nouveau dossier">＋ Dossier</button><button type="button" class="text-btn home-add-watch" data-action="new-watch" aria-label="Ajouter une montre">＋ Montre</button></div></div>`;
+    html += `<div class="section-head home-folders-head"><div class="home-folder-actions"><button type="button" class="text-btn" data-action="new-folder" aria-label="Nouveau dossier">＋ Dossier</button><button type="button" class="text-btn home-add-watch" data-action="new-watch" aria-label="Ajouter une montre">＋ Montre</button></div></div>`;
 
     if (!state.folders.length) {
       html += `<div class="empty"><span class="big">⌁</span>Aucun dossier pour le moment.</div>`;
@@ -2497,7 +2497,7 @@
     const soldFolder = state.folders.find(isSoldFolder);
     const soldCount = state.watches.filter(w => studyHasContent(w.study)).length;
     html += `
-      <h2 class="home-documentation-heading">Documentation</h2>
+      <div class="home-documentation" role="region" aria-label="Documentation">
       <section class="brands-entry-wrap">
         <button class="brands-entry" data-action="open-brands">
           <div class="brands-entry-icon">M</div>
@@ -2527,7 +2527,8 @@
           </div>
           <div class="history-entry-arrow">›</div>
         </button>
-      </section>`;
+      </section>
+      </div>`;
 
     els.main.innerHTML = html;
     bindCommon();
@@ -5980,6 +5981,14 @@
     }
   })();
 
+  // Keep the floating ledger below the real header height, including
+  // safe-area insets, font zoom and responsive changes.
+  const topbar = document.querySelector('.topbar');
+  if (topbar && typeof ResizeObserver === 'function') {
+    const measureTopbar = () => document.documentElement.style.setProperty('--folio-topbar-height', Math.ceil(topbar.getBoundingClientRect().height) + 'px');
+    measureTopbar();
+    new ResizeObserver(measureTopbar).observe(topbar);
+  }
   window.addEventListener('resize',()=>{bindFocusedImages(els.main);bindFocusedImages(els.sheetContent);});
   // Refresh only on opening/resuming, on user request, or after a local save.
   // Never poll, and do not refresh in the middle of an editor or a drag.

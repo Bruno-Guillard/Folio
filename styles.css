@@ -2704,3 +2704,30 @@ html[data-folder-images="hidden"] .theme-preview-folder>span {display:none}
 }
 .sync-badge:focus-visible {outline:1px solid var(--accent);outline-offset:3px}
 .sync-badge:disabled {cursor:wait}
+
+/* Home without redundant headings: keep the compact ledger in view. */
+.main:has(.home-summary) {
+  --home-dock-gap:10px;
+  --home-header-fallback:max(64px,calc(41px + env(safe-area-inset-top,0px)));
+  padding-top:var(--home-dock-gap);
+}
+.main:has(.home-summary) .summary.home-summary {
+  position:sticky;
+  top:calc(var(--folio-topbar-height,var(--home-header-fallback)) + var(--home-dock-gap));
+  z-index:19;
+  margin:0;
+  box-shadow:0 3px 12px #18201b18;
+}
+.main:has(.home-summary) .home-folders-head {
+  justify-content:flex-end;
+  margin:18px 0 8px;
+}
+.main:has(.home-summary) .home-documentation {margin-top:24px}
+@media(min-width:650px) {
+  .main:has(.home-summary) {
+    --home-dock-gap:12px;
+    --home-header-fallback:max(72px,calc(41px + env(safe-area-inset-top,0px)));
+  }
+  .main:has(.home-summary) .home-folders-head {margin-top:22px}
+  .main:has(.home-summary) .home-documentation {margin-top:28px}
+}
