@@ -1,4 +1,4 @@
-const CACHE = 'folio-v6-63-refined-ledger';
+const CACHE = 'folio-v6-64-snow-dial-icon';
 const ASSETS = [
   './',
   './index.html',
@@ -12,8 +12,9 @@ const ASSETS = [
   './seiko-calibres.js?v=1',
   './calibre-explorer.js?v=1',
   './manifest.webmanifest',
-  './icons/icon-192.png',
-  './icons/icon-512.png'
+  './icons/dial-32.png',
+  './icons/dial-192.png',
+  './icons/dial-512.png'
 ];
 
 self.addEventListener('install', event => {
