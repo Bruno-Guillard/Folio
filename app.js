@@ -2394,8 +2394,7 @@
     function autoScroll(){
       scrollFrame=0;
       const g=gesture;if(!g?.active)return;
-      const top=Math.max(85,document.querySelector('.topbar')?.getBoundingClientRect().bottom||0,
-        (document.querySelector('.home-summary')?.getBoundingClientRect().bottom||0)+4);
+      const top=Math.max(85,document.querySelector('.topbar')?.getBoundingClientRect().bottom||0);
       const bottom=window.innerHeight;
       const delta=g.y<top+28?-Math.min(14,(top+28-g.y)/3):g.y>bottom-45?Math.min(14,(g.y-(bottom-45))/3):0;
       if(!delta)return;
@@ -5981,14 +5980,6 @@
     }
   })();
 
-  // Keep the floating ledger below the real header height, including
-  // safe-area insets, font zoom and responsive changes.
-  const topbar = document.querySelector('.topbar');
-  if (topbar && typeof ResizeObserver === 'function') {
-    const measureTopbar = () => document.documentElement.style.setProperty('--folio-topbar-height', Math.ceil(topbar.getBoundingClientRect().height) + 'px');
-    measureTopbar();
-    new ResizeObserver(measureTopbar).observe(topbar);
-  }
   window.addEventListener('resize',()=>{bindFocusedImages(els.main);bindFocusedImages(els.sheetContent);});
   // Refresh only on opening/resuming, on user request, or after a local save.
   // Never poll, and do not refresh in the middle of an editor or a drag.
