@@ -1,4 +1,4 @@
-const CACHE = 'folio-v6-69-static-ledger';
+const CACHE = 'folio-v6-70-launcher-refresh';
 const ASSETS = [
   './',
   './index.html',
@@ -14,17 +14,21 @@ const ASSETS = [
   './manifest.webmanifest',
   './icons/dial-32.png',
   './icons/dial-192.png',
-  './icons/dial-512.png'
+  './icons/dial-512.png',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/icon-192.png?v=2',
+  './icons/icon-512.png?v=2'
 ];
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS.map(path => new Request(path, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      .then(keys => Promise.all(keys.filter(k => k.startsWith('folio-') && k !== CACHE).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -35,6 +39,30 @@ self.addEventListener('fetch', event => {
 
   // Ne jamais mettre en cache les appels privés Supabase ou d'autres origines.
   if (url.origin !== self.location.origin) return;
+
+  // Android consulte le manifeste et les icônes pour mettre à jour son WebAPK.
+  // Toujours privilégier les fichiers publiés, sans toucher aux données locales.
+  const scopePath = new URL('./', self.location.href).pathname;
+  const isInstallationAsset = url.pathname === scopePath + 'manifest.webmanifest' ||
+    url.pathname.startsWith(scopePath + 'icons/');
+  if (isInstallationAsset) {
+    event.respondWith((async () => {
+      try {
+        const response = await fetch(event.request, { cache: 'reload' });
+        if (response.ok) {
+          const copy = response.clone();
+          event.waitUntil(caches.open(CACHE).then(cache => cache.put(event.request, copy)).catch(() => {}));
+          return response;
+        }
+        return (await caches.match(event.request)) || response;
+      } catch (error) {
+        const cached = await caches.match(event.request);
+        if (cached) return cached;
+        throw error;
+      }
+    })());
+    return;
+  }
 
   // Pour les navigations, privilégie le réseau pour recevoir rapidement les mises à jour.
   if (event.request.mode === 'navigate') {
