@@ -4455,38 +4455,73 @@
     });
   }
 
+  // One explicit next step per watch, based only on its current folder.
+  const WORKFLOW_NEXT = {
+    repair: { next:'ready', label:'Réparer', action:'mark-repaired' },
+    ready: { next:'listed', label:'Mise en vente', action:'mark-listed' },
+    listed: { next:'sold', label:'Vendu', action:'mark-sold' }
+  };
+  function workflowTransition(folder) {
+    const step=WORKFLOW_NEXT[folderStage(folder)];
+    const target=step && stageFolder(step.next);
+    return target ? {...step,target} : null;
+  }
   function commercialActions(w, folder) {
-    const stage=folderStage(folder);
-    if (num(w.sellPrice)!==null) return '';
-    const actions=[];
-    if (stage==='ready' && stageFolder('listed'))
-      actions.push('<button class="btn primary" data-action="mark-listed">Annonce publiée</button>');
-    if (stage==='ready' || stage==='listed') {
-      if (stageFolder('sold')) actions.push('<button class="btn secondary" data-action="mark-sold">Vendu · Enregistrer la vente</button>');
+    const step=workflowTransition(folder);
+    return step ? `<div class="workflow-actions"><button type="button" class="btn primary" data-action="${step.action}" title="Déplacer dans ${esc(step.target.name)}">${step.label} <span aria-hidden="true">→</span></button></div>` : '';
+  }
+  function workflowMoveRecord(current, step, price=null) {
+    const sold=step.next==='sold';
+    if (sold ? (price===null || !Number.isFinite(price) || price<0) : num(current.sellPrice)!==null) return null;
+    const now=Date.now();
+    const next={...current,folderId:step.target.id,order:topOrderForFolder(step.target.id,current.id),updatedAt:Math.max(now,(Number(current.updatedAt)||0)+1),pendingSync:current.pendingSync==='full' || current.pendingSync===true ? 'full':'meta'};
+    if(sold) next.sellPrice=price;
+    // This is a deliberate classification, even if the folders have different
+    // accounting flags. Record readiness without inventing repairs or measures.
+    if(step.next==='ready') {
+      const iso=new Date(now).toISOString();
+      next.workshopEvents=[...workshopEvents(current),{id:newUuid(),phase:'status',status:'ready',notes:'Classée dans « '+step.target.name+' » via le bouton Réparer.',measurements:{},occurredAt:iso,createdAt:iso,source:'manual',pending:true}];
     }
-    return actions.length ? '<div class="workflow-actions">'+actions.join('')+'</div>' : '';
+    return next;
+  }
+  async function moveWorkflowWatch(w, step, price=null) {
+    if (state.syncBusy || state.workshopSaving) {alert('Une synchronisation ou une modification est en cours. Réessaie dans quelques instants.');return false;}
+    state.workshopSaving=true;
+    try {
+      const current=await WatchDB.get('watches',w.id);
+      const currentStep=workflowTransition(state.folders.find(f=>f.id===current?.folderId));
+      if(!current || current.folderId!==w.folderId || current.updatedAt!==w.updatedAt || currentStep?.action!==step.action || currentStep.target.id!==step.target.id) {
+        alert('La fiche ou son dossier a changé. Rouvre la fiche et réessaie.');return false;
+      }
+      const next=workflowMoveRecord(current,currentStep,price);
+      if(!next){alert(step.next==='sold'?'Indique le prix de vente réel.':'Un prix de vente réel est déjà renseigné. Vérifie-le avant de déplacer cette montre.');return false;}
+      await WatchDB.put('watches',next);
+      await loadData();
+      if(step.next==='sold') closeSheet();
+      render();
+      toast('Montre déplacée dans « '+step.target.name+' »');
+    } catch(err) {console.error(err);alert('Impossible de déplacer cette montre.');return false;}
+    finally {state.workshopSaving=false;}
+    if(FolioCloud.isSignedIn()) syncNow({silent:true});
+    return true;
   }
   function showCommercialMove(watchId, action) {
     const w=state.watches.find(x=>x.id===watchId);
-    if (!w) return;
-    const stage=folderStage(state.folders.find(f=>f.id===w.folderId));
-    const sold=action==='sold';
-    const target=stageFolder(sold?'sold':'listed');
-    if (!target || num(w.sellPrice)!==null || (sold ? !['ready','listed'].includes(stage) : stage!=='ready')) return;
-    openSheet(`<h2 class="sheet-title">${sold?'Enregistrer la vente':'Annonce publiée'}</h2><form id="commercialMoveForm" class="form"><p>${esc(w.name)} · Déplacer dans « ${esc(target.name)} ».</p>${sold?'<div class="field"><label for="realSalePrice">Prix de vente réel (€)</label><input id="realSalePrice" type="number" step="0.01" min="0" inputmode="decimal" required></div>':'<div class="login-note">Confirme que ton annonce est déjà en ligne. Folio ne publie pas l’annonce à ta place.</div>'}<div class="form-actions"><button type="button" class="btn secondary" data-close>Annuler</button><button type="submit" class="btn primary">${sold?'Confirmer la vente':'Confirmer la publication'}</button></div></form>`);
+    const step=w && workflowTransition(state.folders.find(f=>f.id===w.folderId));
+    if(!step || step.action!==action) return;
+    if(step.next!=='sold') return moveWorkflowWatch(w,step);
+    // A real sale still requires its actual price, for the ledger and profit.
+    openSheet(`<h2 class="sheet-title">Enregistrer la vente</h2><form id="commercialMoveForm" class="form"><p>${esc(w.name)} · Déplacer dans « ${esc(step.target.name)} ».</p><div class="field"><label for="realSalePrice">Prix de vente réel (€)</label><input id="realSalePrice" type="number" step="0.01" min="0" inputmode="decimal" value="${num(w.sellPrice)===null?'':esc(w.sellPrice)}" required></div><div class="form-actions"><button type="button" class="btn secondary" data-close>Annuler</button><button type="submit" class="btn primary">Confirmer la vente</button></div></form>`);
     const q=s=>els.sheetContent.querySelector(s);
     q('[data-close]').addEventListener('click',closeSheet);
     q('#commercialMoveForm').addEventListener('submit',async e=>{
       e.preventDefault();
-      if (state.syncBusy || state.workshopSaving) return alert('Une synchronisation est en cours. Réessaie dans quelques instants.');
-      const current=await WatchDB.get('watches',watchId);
-      if (!current || current.folderId!==w.folderId || current.updatedAt!==w.updatedAt || num(current.sellPrice)!==null) return alert('La fiche a changé. Ferme cette fenêtre et réessaie.');
-      const price=sold?num(q('#realSalePrice').value):null;
-      if (sold && (price===null || !Number.isFinite(price) || price<0)) return alert('Indique le prix de vente réel.');
-      const next={...current,folderId:target.id,sellPrice:price,order:topOrderForFolder(target.id,current.id),updatedAt:Date.now(),pendingSync:current.pendingSync==='full' || current.pendingSync===true ? 'full':'meta'};
-      await WatchDB.put('watches',next);
-      await loadData();closeSheet();render();toast(sold?'Vente enregistrée':'Annonce classée dans En vente');
-      if (FolioCloud.isSignedIn()) syncNow({silent:true});
+      const price=num(q('#realSalePrice').value);
+      if(price===null || !Number.isFinite(price) || price<0) return alert('Indique le prix de vente réel.');
+      const button=e.currentTarget.querySelector('[type="submit"]');
+      button.disabled=true;
+      try {await moveWorkflowWatch(w,step,price);}
+      finally {button.disabled=false;}
     });
   }
 
@@ -4623,12 +4658,13 @@
         </div>${costBreakdownHtml(w,true)}`;
     }
 
-    if (!repair) html += commercialActions(w,folder) + workshopHtml(w);
+    if (!repair) html += workshopHtml(w);
     html += `
       <div class="detail-actions">
         <button class="btn secondary" data-action="edit-watch">Modifier</button>
         <button class="btn danger" data-action="delete-watch">Supprimer</button>
       </div>`;
+    if (!repair) html += commercialActions(w,folder);
     els.main.innerHTML = html;
     if (!repair) {
       const photos=orderedWatchPhotos(w,folder);
@@ -4699,8 +4735,7 @@
     document.querySelectorAll('[data-action="open-history"]').forEach(el => el.addEventListener('click', () => setView('history')));
     document.querySelectorAll('[data-action="folder-menu"]').forEach(el => el.addEventListener('click', showFolderMenu));
     document.querySelectorAll('[data-action="workshop-add"]').forEach(el => el.addEventListener('click', () => showWorkshopForm(state.view.id)));
-    document.querySelectorAll('[data-action="mark-listed"]').forEach(el => el.addEventListener('click', () => showCommercialMove(state.view.id,'listed')));
-    document.querySelectorAll('[data-action="mark-sold"]').forEach(el => el.addEventListener('click', () => showCommercialMove(state.view.id,'sold')));
+    document.querySelectorAll('[data-action="mark-repaired"], [data-action="mark-listed"], [data-action="mark-sold"]').forEach(el => el.addEventListener('click', () => showCommercialMove(state.view.id,el.dataset.action)));
     document.querySelectorAll('[data-action="edit-watch"]').forEach(el => el.addEventListener('click', () => showWatchForm(state.view.id)));
     document.querySelectorAll('[data-action="delete-watch"]').forEach(el => el.addEventListener('click', deleteCurrentWatch));
     const miscInput = document.getElementById('miscExpensesInput');
