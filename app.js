@@ -28,6 +28,7 @@
     draftFocusDirty: false,
     draftFocusTouched: new Set(),
     detailPhotoIndex: null,
+    watchReturnAnchor: null,
     draftPhotosDirty: false,
     draftBaseUpdatedAt: null,
     workshopSaving: false,
@@ -2284,12 +2285,48 @@
     return orders.length ? Math.min(...orders) - 1 : -1;
   }
 
-  function setView(type, id=null) {
+  function findWatchCard(watchId) {
+    return Array.from(els.main.querySelectorAll('[data-watch-id]')).find(card=>card.dataset.watchId===watchId) || null;
+  }
+
+  function rememberWatchReturn(watchId) {
+    const card=findWatchCard(watchId);
+    state.watchReturnAnchor=card ? {watchId,folderId:state.view.id,top:card.getBoundingClientRect().top} : null;
+  }
+
+  function restoreWatchPosition(watchId, previousTop=null) {
+    const card=findWatchCard(watchId);
+    if (!card) return false;
+    const rect=card.getBoundingClientRect();
+    const headerHeight=document.querySelector('.topbar')?.getBoundingClientRect().height || 0;
+    const minTop=headerHeight+8;
+    const maxTop=Math.max(minTop,window.innerHeight-rect.height-8);
+    // Keep the card at its previous position; a moved/new watch is centered
+    // in the available viewport. Never hide its top under the sticky header.
+    const preferred=Number.isFinite(previousTop) ? previousTop : (minTop+maxTop)/2;
+    const targetTop=Math.max(minTop,Math.min(maxTop,preferred));
+    window.scrollTo({top:Math.max(0,window.scrollY+rect.top-targetTop),behavior:'instant'});
+    return true;
+  }
+
+  function setView(type, id=null, {returnWatchId=null, returnTop=null}={}) {
+    if(type==='watch' && state.view.type==='folder') rememberWatchReturn(id);
+    else if(type!=='watch' || state.view.type!=='watch' || state.view.id!==id) state.watchReturnAnchor=null;
     closeSheet();
     if(type!=='watch' || state.view.type!=='watch' || state.view.id!==id) state.detailPhotoIndex=null;
     state.view = { type, id };
     render();
+    if(type==='folder' && returnWatchId && state.view.type===type && state.view.id===id && restoreWatchPosition(returnWatchId,returnTop))return;
     window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+
+  function returnFromWatch() {
+    const watchId=state.view.id;
+    const w=state.watches.find(x=>x.id===watchId);
+    const anchor=state.watchReturnAnchor;
+    if(!w?.folderId) return setView('home');
+    const returnTop=anchor?.watchId===watchId && anchor.folderId===w.folderId ? anchor.top : null;
+    setView('folder',w.folderId,{returnWatchId:watchId,returnTop});
   }
 
   function render() {
@@ -5961,8 +5998,7 @@
 
   els.backBtn.addEventListener('click', () => {
     if (state.view.type === 'watch') {
-      const w = state.watches.find(x => x.id === state.view.id);
-      setView(w?.folderId ? 'folder' : 'home', w?.folderId || null);
+      returnFromWatch();
     } else if (state.view.type === 'brand') {
       setView('brands');
     } else if (state.view.type === 'brands') {
