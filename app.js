@@ -2285,6 +2285,74 @@
     return orders.length ? Math.min(...orders) - 1 : -1;
   }
 
+  // The installed Android PWA uses the browser's real back stack. Each
+  // navigation level gets one entry; the app arrow consumes the same entries.
+  const BROWSER_NAV_KEY='folio-navigation-v1';
+  const browserNav={session:null,pending:false};
+  function viewDepth(view) {
+    return ['watch','brand','study','history-era'].includes(view?.type) ? 2 : view?.type && view.type!=='home' ? 1 : 0;
+  }
+  function parentView(view) {
+    if(view.type==='watch') return {type:'folder',id:state.watches.find(w=>w.id===view.id)?.folderId||null};
+    const parent={brand:'brands',study:'studies','history-era':'history'}[view.type];
+    return {type:parent||'home',id:null};
+  }
+  function navEntry(view) {
+    return {key:BROWSER_NAV_KEY,session:browserNav.session,depth:viewDepth(view),view:{type:view.type,id:view.id??null}};
+  }
+  function matchesBrowserNav(entry) {
+    return !!entry && entry.key===BROWSER_NAV_KEY && entry.session===browserNav.session && [0,1,2].includes(entry.depth);
+  }
+  function syncViewHistory() {
+    if(!browserNav.session || browserNav.pending) return;
+    const history=window.history;
+    const next=navEntry(state.view);
+    const current=history.state;
+    if(!matchesBrowserNav(current)) {
+      history.replaceState(navEntry({type:'home'}),'');
+      if(next.depth===0)return;
+      if(next.depth===2)history.pushState(navEntry(parentView(state.view)),'');
+      history.pushState(next,'');
+      return;
+    }
+    if(next.depth<current.depth) {
+      browserNav.pending=true;
+      history.go(next.depth-current.depth);
+    } else if(next.depth>current.depth) {
+      if(next.depth-current.depth===2) history.pushState(navEntry(parentView(state.view)),'');
+      history.pushState(next,'');
+    } else history.replaceState(next,'');
+  }
+  function onBrowserPopState(event) {
+    const entry=event.state;
+    if(browserNav.pending) {
+      // A programmatic return (app arrow, delete, import) has already
+      // updated the UI. Reconcile the history entry without rerendering it.
+      browserNav.pending=false;
+      syncViewHistory();
+      return;
+    }
+    if(!matchesBrowserNav(entry))return; // do not trap the real Back at home
+    const depth=viewDepth(state.view);
+    if(entry.depth<depth) {
+      if(entry.depth===0) setView('home');
+      else navigateBack(); // includes finding the watch in its current folder
+    } else if(entry.view?.type) {
+      // Browser Forward, or revisiting another entry of the same depth.
+      setView(entry.view.type,entry.view.id??null);
+    }
+  }
+  function initBrowserNavigation() {
+    if(typeof window==='undefined' || !window.history?.pushState) return;
+    const existing=window.history.state;
+    browserNav.session=existing?.key===BROWSER_NAV_KEY && existing.session ? existing.session : newUuid();
+    window.addEventListener('popstate',onBrowserPopState);
+    // Folio restores the selected card itself; browser auto-restoration would
+    // otherwise overwrite that scroll position after popstate.
+    if('scrollRestoration' in window.history)window.history.scrollRestoration='manual';
+    syncViewHistory();
+  }
+
   function findWatchCard(watchId) {
     return Array.from(els.main.querySelectorAll('[data-watch-id]')).find(card=>card.dataset.watchId===watchId) || null;
   }
@@ -2316,7 +2384,9 @@
     if(type!=='watch' || state.view.type!=='watch' || state.view.id!==id) state.detailPhotoIndex=null;
     state.view = { type, id };
     render();
-    if(type==='folder' && returnWatchId && state.view.type===type && state.view.id===id && restoreWatchPosition(returnWatchId,returnTop))return;
+    if(state.view.type!==type || state.view.id!==id)return;
+    syncViewHistory();
+    if(type==='folder' && returnWatchId && restoreWatchPosition(returnWatchId,returnTop))return;
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
 
@@ -5996,7 +6066,7 @@
     setTimeout(()=>el.remove(), 2200);
   }
 
-  els.backBtn.addEventListener('click', () => {
+  function navigateBack() {
     if (state.view.type === 'watch') {
       returnFromWatch();
     } else if (state.view.type === 'brand') {
@@ -6009,8 +6079,11 @@
       setView('home');
     } else if (state.view.type === 'history-era') {
       setView('history');
-    } else setView('home');
-  });
+    } else if (state.view.type!=='home') setView('home');
+  }
+
+  els.backBtn.addEventListener('click', navigateBack);
+  initBrowserNavigation();
   els.menuBtn.addEventListener('click', showMainMenu);
   els.syncBadge?.addEventListener('click', refreshFromBadge);
   els.fab.addEventListener('click', () => showWatchForm());

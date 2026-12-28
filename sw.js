@@ -1,4 +1,4 @@
-const CACHE = 'folio-v6-72-watch-return-position';
+const CACHE = 'folio-v6-73-android-back-navigation';
 const ASSETS = [
   './',
   './index.html',
@@ -7,7 +7,7 @@ const ASSETS = [
   './assets/saira-expanded-bold-italic.woff',
   './db.js?v=6.47',
   './cloud.js?v=6.50',
-  './app.js?v=6.72',
+  './app.js?v=6.73',
   './folio-export.js?v=3',
   './seiko-calibres.js?v=1',
   './calibre-explorer.js?v=1',
