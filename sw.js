@@ -1,13 +1,13 @@
-const CACHE = 'folio-v6-74-expense-history';
+const CACHE = 'folio-v6-75-expense-photo-drop';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=6.74',
+  './styles.css?v=6.75',
   './assets/snow-crystal.webp?v=2',
   './assets/saira-expanded-bold-italic.woff',
   './db.js?v=6.47',
   './cloud.js?v=6.50',
-  './app.js?v=6.74',
+  './app.js?v=6.75',
   './folio-export.js?v=3',
   './seiko-calibres.js?v=1',
   './calibre-explorer.js?v=1',

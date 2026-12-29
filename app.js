@@ -5152,7 +5152,7 @@
         <div class="field"><label for="expenseName">Nom du produit</label><input id="expenseName" required maxlength="200" value="${esc(base?.name||'')}" placeholder="Ex. Huile, brucelles, outils…"></div>
         <div class="field"><label for="expensePrice">Prix d’achat (€)</label><input id="expensePrice" type="number" inputmode="decimal" min="0" step="0.01" required value="${esc(base?.buyPrice??'')}" placeholder="0,00"></div>
         <div class="field"><label>Photo (facultative)</label>
-          <div id="expensePhotoPreview" class="expense-photo-preview"></div>
+          <div id="expensePhotoPreview" class="expense-photo-preview" aria-label="Glisse une photo ici"></div>
           <input type="file" id="expensePhotoInput" accept="image/*" hidden>
           <div class="expense-photo-actions"><button type="button" class="btn secondary" data-expense-photo>Choisir une photo</button><button type="button" class="text-btn" data-expense-remove-photo>Retirer</button></div>
         </div>
@@ -5160,21 +5160,50 @@
         ${base?'<button type="button" class="expense-delete" data-expense-delete>Supprimer cet achat</button>':''}
       </form>`);
     const q=s=>els.sheetContent.querySelector(s), form=q('#expenseForm');
+    const dropZone=q('#expensePhotoPreview');
     const preview=()=>{
       if(state.expensePreviewUrl)URL.revokeObjectURL(state.expensePreviewUrl);
       state.expensePreviewUrl=photo instanceof Blob?URL.createObjectURL(photo):null;
-      q('#expensePhotoPreview').innerHTML=state.expensePreviewUrl?`<img src="${state.expensePreviewUrl}" alt="Photo du produit">`:'<span>Aucune photo</span>';
+      dropZone.innerHTML=state.expensePreviewUrl?`<img src="${state.expensePreviewUrl}" alt="Photo du produit" draggable="false"><span class="expense-drop-hint">Glisse une photo ici pour la remplacer</span>`:'<span class="expense-drop-hint">Glisse une photo ici</span>';
       q('[data-expense-remove-photo]').hidden=!photo;
       q('[data-expense-photo]').textContent=photo?'Changer la photo':'Choisir une photo';
     };
     q('[data-close]').addEventListener('click',closeSheet);
     q('[data-expense-photo]').addEventListener('click',()=>q('#expensePhotoInput').click());
-    q('#expensePhotoInput').addEventListener('change',e=>{
-      const file=e.target.files?.[0];e.target.value='';
-      if(!file)return;
-      if(!file.type.startsWith('image/')&&!/\.(jpe?g|png|webp|gif|heic|heif|avif)$/i.test(file.name))return alert('Choisis un fichier image.');
+    // Both the file picker and a dropped local file use identical validation.
+    const addPhoto=files=>{
+      if(!files?.length||state.expenseSaving)return;
+      if(files.length>1)return alert('Ajoute une seule photo par achat.');
+      const file=files[0];
+      if(!file.type?.startsWith('image/')&&!/\.(jpe?g|png|webp|gif|heic|heif|avif)$/i.test(file.name||''))return alert('Choisis un fichier image.');
       if(file.size>35*1024*1024)return alert('La photo est trop volumineuse (35 Mo maximum).');
       photo=file;photoChanged=true;preview();
+    };
+    q('#expensePhotoInput').addEventListener('change',e=>{
+      const files=Array.from(e.target.files||[]);e.target.value='';
+      addPhoto(files);
+    });
+    let dragDepth=0;
+    const isFileDrag=e=>Array.from(e.dataTransfer?.types||[]).includes('Files');
+    const clearDrag=()=>{dragDepth=0;dropZone.classList.remove('is-drag-over');};
+    dropZone.addEventListener('dragenter',e=>{
+      e.preventDefault();e.stopPropagation();
+      if(isFileDrag(e)){dragDepth++;dropZone.classList.add('is-drag-over');}
+    });
+    dropZone.addEventListener('dragover',e=>{
+      e.preventDefault();e.stopPropagation();
+      if(!e.dataTransfer)return;
+      e.dataTransfer.dropEffect=isFileDrag(e)&&!state.expenseSaving?'copy':'none';
+    });
+    dropZone.addEventListener('dragleave',e=>{
+      e.preventDefault();e.stopPropagation();
+      dragDepth=Math.max(0,dragDepth-1);
+      if(!dragDepth)clearDrag();
+    });
+    dropZone.addEventListener('drop',e=>{
+      e.preventDefault();e.stopPropagation();clearDrag();
+      if(e.dataTransfer?.files?.length)addPhoto(e.dataTransfer.files);
+      else if(e.dataTransfer&&!state.expenseSaving)toast('Glisse un fichier image depuis ton ordinateur.');
     });
     q('[data-expense-remove-photo]').addEventListener('click',()=>{photo=null;photoChanged=true;preview();});
     form.addEventListener('submit',async e=>{

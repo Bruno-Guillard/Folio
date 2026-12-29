@@ -7,7 +7,7 @@ const testCode=code.slice(0,code.indexOf("  els.backBtn.addEventListener('click'
 const db={folders:new Map(),watches:new Map(),settings:new Map(),syncQueue:new Map()};
 const WatchDB={getAll:async s=>[...db[s].values()],get:async(s,id)=>db[s].get(id),put:async(s,v)=>db[s].set(v.id,v),del:async(s,id)=>db[s].delete(id)};
 const elements=new Map();
-function makeEl(){return {value:'',files:[],innerHTML:'',textContent:'',disabled:false,hidden:false,events:{},classList:{add(){},remove(){},toggle(){}},setAttribute(){},addEventListener(event,fn){this.events[event]=fn;},querySelector(s){return getEl(s);},click(){}};}
+function makeEl(){const classes=new Set();return {value:'',files:[],innerHTML:'',textContent:'',disabled:false,hidden:false,events:{},classList:{add(c){classes.add(c);},remove(c){classes.delete(c);},contains(c){return classes.has(c);},toggle(){}},setAttribute(){},addEventListener(event,fn){this.events[event]=fn;},querySelector(s){return getEl(s);},click(){}};}
 function getEl(id){if(!elements.has(id))elements.set(id,makeEl());return elements.get(id);}
 const alerts=[];
 const ctx={document:{getElementById:getEl},WatchDB,FolioCloud:{isSignedIn:()=>false},console,Blob,Date,Map,Set,Math,URL,crypto,setTimeout,clearTimeout,alert:x=>alerts.push(x),confirm:()=>true};
@@ -31,7 +31,20 @@ t.showExpenseForm();
 getEl('#expenseName').value='Huile <atelier>';
 getEl('#expensePrice').value='19.99';
 const photo=new Blob(['img'],{type:'image/png'});photo.name='huile.png';
-await getEl('#expensePhotoInput').events.change({target:{files:[photo],value:'photo'}});
+const dropZone=getEl('#expensePhotoPreview');
+assert.match(dropZone.innerHTML,/Glisse une photo ici/);
+function dragEvent(files=[],types=['Files']){
+  return {dataTransfer:{types,files,dropEffect:'none'},preventDefault(){this.prevented=true;},stopPropagation(){this.stopped=true;}};
+}
+let drag=dragEvent();
+dropZone.events.dragenter(drag);assert(drag.prevented);assert(dropZone.classList.contains('is-drag-over'));
+dropZone.events.dragover(drag);assert.equal(drag.dataTransfer.dropEffect,'copy');
+dropZone.events.dragenter(drag);dropZone.events.dragleave(drag);assert(dropZone.classList.contains('is-drag-over'));
+dropZone.events.dragleave(drag);assert(!dropZone.classList.contains('is-drag-over'));
+dropZone.events.dragenter(drag);
+let drop=dragEvent([photo]);dropZone.events.drop(drop);
+assert(drop.prevented&&drop.stopped);assert(!dropZone.classList.contains('is-drag-over'));
+assert.match(dropZone.innerHTML,/blob:/);
 await getEl('#expenseForm').events.submit({preventDefault(){}});
 assert.deepEqual(alerts,[]);
 assert.equal(t.expenseItems().length,1);
@@ -48,6 +61,26 @@ t.showExpenseForm(record.id);
 getEl('#expenseName').value='Huile';getEl('#expensePrice').value='20.01';
 await getEl('#expenseForm').events.submit({preventDefault(){}});
 assert.equal(t.expenseItems().length,1);assert.equal(t.expenseItems()[0].id,record.id);assert.equal(t.expenseItems()[0].photos[0],photo);assert.equal(t.miscExpenseTotal(),143.46);
+// Invalid and multiple file drops must leave the existing photo unchanged.
+t.showExpenseForm(record.id);
+const initialPreview=dropZone.innerHTML;
+const invalid=new Blob(['bad'],{type:'text/plain'});invalid.name='document.txt';
+dropZone.events.drop(dragEvent([invalid]));assert.match(alerts.pop(),/fichier image/);assert.equal(dropZone.innerHTML,initialPreview);
+dropZone.events.drop(dragEvent([photo,photo]));assert.match(alerts.pop(),/une seule photo/);assert.equal(dropZone.innerHTML,initialPreview);
+const huge={type:'image/png',name:'too-big.png',size:36*1024*1024};
+dropZone.events.drop(dragEvent([huge]));assert.match(alerts.pop(),/35 Mo/);assert.equal(dropZone.innerHTML,initialPreview);
+const replacement=new Blob(['new'],{type:'image/jpeg'});replacement.name='huile.jpg';
+dropZone.events.drop(dragEvent([replacement]));
+await getEl('#expenseForm').events.submit({preventDefault(){}});
+assert.equal(t.expenseItems()[0].photos[0],replacement);
+assert.equal(t.expenseItems()[0].id,record.id);
+assert.equal(t.expenseItems()[0].pendingSync,'full');
+// The original picker still works for a subsequent replacement.
+t.showExpenseForm(record.id);
+await getEl('#expensePhotoInput').events.change({target:{files:[photo],value:'photo'}});
+await getEl('#expenseForm').events.submit({preventDefault(){}});
+assert.equal(t.expenseItems()[0].photos[0],photo);
+assert.deepEqual(alerts,[]);
 const meta=t.buildExpenseRecord({...record,pendingSync:false},folder.id,'Nouvelle huile',20,photo,false);
 assert.equal(meta.pendingSync,'meta');assert.equal(meta.id,record.id);
 const noPhoto=t.buildExpenseRecord({...record,pendingSync:false},folder.id,'Huile',20,null,true);

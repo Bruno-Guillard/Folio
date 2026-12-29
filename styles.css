@@ -2757,3 +2757,12 @@ html[data-folder-images="hidden"] .theme-preview-folder>span {display:none}
 .expense-photo-actions [hidden] {display:none}
 .expense-delete {padding:10px;background:transparent;border:0;color:var(--loss);font-weight:600;cursor:pointer}
 @media(min-width:650px){.expense-list {grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Le même dépôt de fichier remplace ou ajoute la photo d'un achat. */
+.expense-photo-preview {border-style:dashed;transition:border-color .15s,background-color .15s;gap:7px}
+.expense-photo-preview.is-drag-over {border-color:var(--accent);outline:2px solid var(--accent);outline-offset:1px;background:var(--surface-2)}
+.expense-drop-hint {padding:8px 10px;text-align:center;pointer-events:none}
+.expense-photo-preview img {pointer-events:none}
+@media (hover:none) and (pointer:coarse) {
+  .expense-photo-preview img+.expense-drop-hint {display:none}
+}
