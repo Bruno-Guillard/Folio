@@ -2722,3 +2722,38 @@ html[data-folder-images="hidden"] .theme-preview-folder>span {display:none}
   .main:has(.home-summary) .home-folders-head {margin-top:22px}
   .main:has(.home-summary) .home-documentation {margin-top:28px}
 }
+
+/* Historique des frais divers — palette et densité de Folio. */
+.misc-expenses-link {display:flex;flex-direction:column;align-items:flex-start;width:100%;padding:0;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer}
+.misc-expenses-value {display:flex;gap:4px;align-items:baseline;max-width:100%;border-bottom:1px solid var(--secondary);padding-bottom:2px}
+.misc-expenses-value .metric-value {white-space:normal;overflow-wrap:anywhere}
+.misc-expenses-arrow {color:var(--accent);font-size:17px;font-weight:700;line-height:1}
+.misc-expenses-link:focus-visible {outline:2px solid var(--accent);outline-offset:3px}
+.expense-summary {padding:17px 18px}
+.expense-summary .summary-title {margin-bottom:5px}
+.expense-total {font-size:clamp(26px,7vw,34px);line-height:1.15}
+.expense-summary-breakdown {display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;margin-top:13px;border-top:1px solid currentColor;padding-top:10px;font-size:12px}
+.expense-summary-breakdown span {display:flex;flex-direction:column;gap:4px}
+.expense-summary-breakdown strong {font-size:16px}
+.expense-extra {border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:14px}
+.expense-extra label {font-size:14px;font-weight:700;color:var(--text)}
+.expense-extra p {font-size:12px;color:var(--muted);margin:5px 0 12px;line-height:1.4}
+.expense-extra-input {display:flex;align-items:center;gap:7px}
+.expense-extra-input input {flex:1;min-width:0;width:100%;border-radius:6px;border:1px solid var(--line);background:var(--surface-2);color:var(--text);font-size:16px;padding:10px}
+.expense-extra-input .btn {flex:0 0 auto;min-width:0;padding:10px 12px;font-size:13px}
+.expense-count {font-size:12px;font-weight:500;color:var(--muted);margin-left:3px}
+.expense-list {display:grid;grid-template-columns:1fr;gap:8px}
+.expense-card {display:flex;align-items:center;gap:12px;min-width:0;width:100%;padding:8px 11px 8px 8px;color:var(--text);border:1px solid var(--line);background:var(--surface);border-radius:10px;cursor:pointer;text-align:left}
+.expense-thumb {height:70px;width:70px;flex-shrink:0;object-fit:cover;border-radius:6px;background:var(--surface-2)}
+.expense-no-photo {display:grid;place-items:center;color:var(--muted);font-size:22px}
+.expense-card-info {flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+.expense-card-info strong {font-size:14px;overflow-wrap:anywhere}
+.expense-card-info small {color:var(--muted);font-size:11px}
+.expense-card-price {flex-shrink:0;font-size:15px;font-variant-numeric:tabular-nums}
+.expense-chevron {font-size:20px;color:var(--muted)}
+.expense-photo-preview {display:grid;place-items:center;min-height:110px;border:1px solid var(--line);background:var(--surface-2);border-radius:8px;overflow:hidden;color:var(--muted);font-size:12px}
+.expense-photo-preview img {display:block;width:100%;max-height:230px;object-fit:contain}
+.expense-photo-actions {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:7px}
+.expense-photo-actions [hidden] {display:none}
+.expense-delete {padding:10px;background:transparent;border:0;color:var(--loss);font-weight:600;cursor:pointer}
+@media(min-width:650px){.expense-list {grid-template-columns:repeat(2,minmax(0,1fr))}}

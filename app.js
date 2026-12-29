@@ -32,6 +32,8 @@
     draftPhotosDirty: false,
     draftBaseUpdatedAt: null,
     workshopSaving: false,
+    expenseSaving:false,
+    expensePreviewUrl:null,
     suppressWatchClickUntil: 0,
     suppressFolderClickUntil: 0,
     folderDragActive:false,
@@ -118,6 +120,18 @@
     .trim()
     .toLocaleLowerCase('fr');
 
+  // A dedicated persisted folder, hidden from the watch workflow, lets expense
+  // entries use the same local store, photo storage, synchronization and backups.
+  const EXPENSE_FOLDER_NAME='Frais divers · Historique';
+  const isExpenseFolder = f => normalizeFolderName(f?.name)===normalizeFolderName(EXPENSE_FOLDER_NAME);
+  const watchFolders = (folders=state.folders) => folders.filter(f=>!isExpenseFolder(f));
+  function expenseItems(items=state.watches,folders=state.folders) {
+    const ids=new Set(folders.filter(isExpenseFolder).map(f=>f.id));
+    return items.filter(w=>ids.has(w.folderId));
+  }
+  function miscExpenseTotal(items=state.watches,folders=state.folders,extra=state.miscExpenses) {
+    return (cents(extra)+expenseItems(items,folders).reduce((sum,w)=>sum+cents(w.buyPrice),0))/100;
+  }
   const isRepairFolder = folder => {
     const key = normalizeFolderName(folder?.name);
     return key === 'reparation' || key === 'reparations';
@@ -1894,7 +1908,7 @@
       if (!silent) showLoginSheet();
       return false;
     }
-    if (state.syncBusy || state.workshopSaving || state.folderDragActive || state.folderOrderSaving || state.folderAppearanceSaving || state.themeSaving) return false;
+    if (state.syncBusy || state.workshopSaving || state.expenseSaving || state.folderDragActive || state.folderOrderSaving || state.folderAppearanceSaving || state.themeSaving) return false;
     state.syncBusy = true;
     setSyncStatus('syncing');
     try {
@@ -2045,7 +2059,7 @@
   }
 
   function folderIncludedInTotals(folder) {
-    return !folder || folder.includeInTotals !== false;
+    return !isExpenseFolder(folder) && (!folder || folder.includeInTotals !== false);
   }
 
   function watchesIncludedInGeneralTotals() {
@@ -2072,7 +2086,7 @@
   }
 
   function homeSummaryHtml(t) {
-    const misc = Number(state.miscExpenses) || 0;
+    const misc = miscExpenseTotal();
     const treasury = (cents(t.sell)-cents(t.cost)-cents(misc))/100;
     return `
       <section class="summary home-summary" aria-label="Total général">
@@ -2090,11 +2104,10 @@
           <div class="metric"><div class="metric-label">Coût total</div><div class="metric-value">${euro(t.cost)}</div></div>
           <div class="metric"><div class="metric-label">Recette</div><div class="metric-value">${euro(t.sell)}</div></div>
           <div class="metric misc-expense-block">
-            <label class="metric-label" for="miscExpensesInput">Frais divers</label>
-            <div class="misc-expense-input-wrap">
-              <input id="miscExpensesInput" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(String(misc))}" aria-label="Frais divers">
-              <span>€</span>
-            </div>
+            <button type="button" class="misc-expenses-link" data-action="open-expenses" aria-label="Frais divers : ${euro(misc)}. Ouvrir l’historique">
+              <span class="metric-label">Frais divers</span>
+              <span class="misc-expenses-value"><span class="metric-value">${euro(misc)}</span><span class="misc-expenses-arrow" aria-hidden="true">›</span></span>
+            </button>
           </div>
         </div>
       </section>`;
@@ -2187,7 +2200,7 @@
     let saved=false;
     try{
       const folders=await WatchDB.getAll('folders');
-      const changed=folderOrderChanges(folders,orderedIds);
+      const changed=folderOrderChanges(watchFolders(folders),orderedIds);
       if(changed===null){toast('Les dossiers ont changé. Réessaie.');return false;}
       if(!changed.length)return false;
       await WatchDB.putMany('folders',changed);
@@ -2409,6 +2422,7 @@
 
     if (type === 'home') return renderHome();
     if (type === 'folder') return renderFolder(id);
+    if (type === 'expenses') return renderMiscExpenses();
     if (type === 'watch') return renderWatch(id);
     if (type === 'studies') return renderStudies();
     if (type === 'study') return renderStudy(id);
@@ -2582,18 +2596,20 @@
   }
 
   function renderHome() {
-    els.subtitle.textContent = `${state.watches.length} objet${state.watches.length > 1 ? 's' : ''}`;
+    const folders=watchFolders(), expenseCount=expenseItems().length;
+    const watchCount=state.watches.length-expenseCount;
+    els.subtitle.textContent = `${watchCount} objet${watchCount > 1 ? 's' : ''}`;
     els.fab.setAttribute('aria-label', 'Ajouter un objet');
     els.fab.classList.add('hidden');
     const t = totals(watchesIncludedInGeneralTotals());
     let html = homeSummaryHtml(t);
     html += `<div class="section-head home-folders-head"><div class="home-folder-actions"><button type="button" class="text-btn" data-action="new-folder" aria-label="Nouveau dossier">＋ Dossier</button><button type="button" class="text-btn home-add-watch" data-action="new-watch" aria-label="Ajouter une montre">＋ Montre</button></div></div>`;
 
-    if (!state.folders.length) {
+    if (!folders.length) {
       html += `<div class="empty"><span class="big">⌁</span>Aucun dossier pour le moment.</div>`;
     } else {
       html += `<div class="folder-column-head" aria-hidden="true"><div class="folder-column-labels"><span>Nom</span><span>Coût total</span><span>Recette</span><span>Bénéfice</span></div><span class="folder-total-heading">Total</span></div><div class="folder-grid" data-folder-grid>`;
-      for (const f of state.folders) {
+      for (const f of folders) {
         const fw = state.watches.filter(w => w.folderId === f.id);
         html += folderRowHtml(f, fw);
       }
@@ -4070,6 +4086,7 @@
   function renderFolder(folderId) {
     const folder = state.folders.find(f => f.id === folderId);
     if (!folder) return setView('home');
+    if (isExpenseFolder(folder)) return setView('expenses');
     const sort=getFolderSort(folderId);
     const watches = folderWatches(folderId,sort);
     const manual=sort.mode==='manual';
@@ -4723,6 +4740,7 @@
     const w = state.watches.find(x => x.id === watchId);
     if (!w) return setView('home');
     const folder = state.folders.find(f => f.id === w.folderId);
+    if (isExpenseFolder(folder)) return setView('expenses');
     const repair = isRepairFolder(folder);
     els.subtitle.textContent = folder?.name || 'Objet';
     els.fab.classList.add('hidden');
@@ -4845,18 +4863,24 @@
     document.querySelectorAll('[data-action="mark-repaired"], [data-action="mark-listed"], [data-action="mark-sold"]').forEach(el => el.addEventListener('click', () => showCommercialMove(state.view.id,el.dataset.action)));
     document.querySelectorAll('[data-action="edit-watch"]').forEach(el => el.addEventListener('click', () => showWatchForm(state.view.id)));
     document.querySelectorAll('[data-action="delete-watch"]').forEach(el => el.addEventListener('click', deleteCurrentWatch));
-    const miscInput = document.getElementById('miscExpensesInput');
-    if (miscInput) {
-      const commitMiscExpenses = async () => {
-        const value = Math.max(0, Number(String(miscInput.value).replace(',', '.')) || 0);
-        if (Math.abs(value - (Number(state.miscExpenses) || 0)) < 0.005) return;
-        const settings = await saveLocalSettings({ miscExpenses: value, updatedAt: Date.now(), pendingSync: true });
-        render();
-        syncSettingsRecord(settings, { quiet:true });
-      };
-      miscInput.addEventListener('change', commitMiscExpenses);
-      miscInput.addEventListener('blur', commitMiscExpenses);
-    }
+    document.querySelectorAll('[data-action="open-expenses"]').forEach(el=>el.addEventListener('click',()=>setView('expenses')));
+    document.querySelectorAll('[data-action="new-expense"]').forEach(el=>el.addEventListener('click',()=>showExpenseForm()));
+    document.querySelectorAll('[data-expense-id]').forEach(el=>el.addEventListener('click',()=>showExpenseForm(el.dataset.expenseId)));
+    document.getElementById('extraExpensesForm')?.addEventListener('submit',async e=>{
+      e.preventDefault();
+      const raw=document.getElementById('miscExpensesInput').value;
+      const value=num(raw);
+      if(value===null || !Number.isFinite(value) || value<0)return alert('Renseigne un montant positif ou nul.');
+      if(state.expenseSaving || state.syncBusy || state.syncStatus==='syncing')return toast('Synchronisation en cours. Réessaie dans quelques instants.');
+      if(cents(value)===cents(state.miscExpenses))return toast('Montant déjà enregistré');
+      state.expenseSaving=true;
+      try{
+        await saveLocalSettings({miscExpenses:cents(value)/100,updatedAt:Date.now(),pendingSync:true});
+        render();toast('Achat en plus enregistré');
+      }catch(err){console.error(err);alert('Impossible d’enregistrer le montant. Réessaie.');return;}
+      finally{state.expenseSaving=false;}
+      if(FolioCloud.isSignedIn())syncNow({silent:true});
+    });
   }
 
   function openSheet(html) {
@@ -4868,6 +4892,7 @@
   }
 
   function closeSheet() {
+    if(state.expensePreviewUrl){URL.revokeObjectURL(state.expensePreviewUrl);state.expensePreviewUrl=null;}
     if(state.themePreviewActive){state.themePreviewActive=false;applyTheme(state.theme);}
     els.sheet.classList.add('hidden');
     els.sheetBackdrop.classList.add('hidden');
@@ -4983,6 +5008,7 @@
       e.preventDefault();
       const name = els.sheetContent.querySelector('#folderName').value.trim();
       if (!name) return;
+      if (isExpenseFolder({name})) return alert('Ce nom est réservé à l’historique des frais divers.');
       if (state.folders.some(f=>normalizeFolderName(f.name)===normalizeFolderName(name) || (folderStage(f) && folderStage(f)===folderStage({name})))) return alert('Ce dossier existe déjà.');
       const now = Date.now();
       const folder = { id: newUuid(), name, order: state.folders.length, includeInTotals: true, createdAt: now, updatedAt: now, pendingSync: true };
@@ -5033,6 +5059,7 @@
       e.preventDefault();
       const name = els.sheetContent.querySelector('#renameFolderName').value.trim();
       if (!name) return;
+      if (isExpenseFolder({name})) return alert('Ce nom est réservé à l’historique des frais divers.');
       if (state.folders.some(f=>f.id!==folder.id && (normalizeFolderName(f.name)===normalizeFolderName(name) || (folderStage(f) && folderStage(f)===folderStage({name}))))) return alert('Ce dossier existe déjà.');
       const next = { ...folder, name, updatedAt: Date.now(), pendingSync: true };
       await WatchDB.put('folders', next);
@@ -5058,12 +5085,144 @@
     await loadData(); closeSheet(); setView('home'); toast('Dossier supprimé');
   }
 
+  function renderMiscExpenses() {
+    const entries=expenseItems().sort((a,b)=>(Number(b.createdAt)||0)-(Number(a.createdAt)||0));
+    const detailed=entries.reduce((n,w)=>n+cents(w.buyPrice),0)/100;
+    els.subtitle.textContent='Frais divers';
+    els.fab.setAttribute('aria-label','Ajouter un achat');
+    const cards=entries.map(w=>{
+      const photo=w.photos?.[0] instanceof Blob?blobUrl(w.photos[0]):null;
+      const date=Number(w.createdAt)?new Date(w.createdAt).toLocaleDateString('fr-FR'):'';
+      return `<button type="button" class="expense-card" data-expense-id="${esc(w.id)}">
+        ${photo?`<img class="expense-thumb" src="${photo}" alt="" loading="lazy">`:'<div class="expense-thumb expense-no-photo" aria-hidden="true">◇</div>'}
+        <span class="expense-card-info"><strong>${esc(w.name||'Sans nom')}</strong>${date?`<small>Ajouté le ${esc(date)}</small>`:''}</span>
+        <strong class="expense-card-price">${euro(w.buyPrice)}</strong><span class="expense-chevron" aria-hidden="true">›</span>
+      </button>`;
+    }).join('');
+    els.main.innerHTML=`
+      <section class="summary expense-summary">
+        <div class="summary-title">Total des frais divers</div>
+        <div class="expense-total metric-value">${euro(miscExpenseTotal())}</div>
+        <div class="expense-summary-breakdown"><span>Achats détaillés <strong>${euro(detailed)}</strong></span><span>Achat en plus <strong>${euro(state.miscExpenses)}</strong></span></div>
+      </section>
+      <section class="expense-extra">
+        <form id="extraExpensesForm">
+          <label for="miscExpensesInput">Achat en plus</label>
+          <p>Montant des anciens achats dont tu n’as plus le détail.</p>
+          <div class="expense-extra-input"><input id="miscExpensesInput" type="number" min="0" step="0.01" inputmode="decimal" required value="${esc(String(Number(state.miscExpenses)||0))}" aria-label="Achat en plus, montant en euros"><span>€</span><button type="submit" class="btn primary">Enregistrer</button></div>
+        </form>
+      </section>
+      <div class="section-head"><div class="section-title">Historique des achats <small class="expense-count">${entries.length}</small></div><button type="button" class="text-btn" data-action="new-expense">＋ Achat</button></div>
+      ${cards?`<div class="expense-list">${cards}</div>`:'<div class="empty">Aucun achat détaillé pour le moment.</div>'}`;
+    bindCommon();
+  }
+
+  async function ensureExpenseFolder() {
+    const folders=await WatchDB.getAll('folders');
+    const existing=folders.find(isExpenseFolder);
+    if(existing)return existing;
+    const now=Date.now();
+    const folder={id:newUuid(),name:EXPENSE_FOLDER_NAME,order:folders.length,includeInTotals:false,createdAt:now,updatedAt:now,pendingSync:true};
+    await WatchDB.put('folders',folder);
+    return folder;
+  }
+
+  function buildExpenseRecord(old,folderId,name,price,photo,photoChanged,now=Date.now()) {
+    const replace=!old||photoChanged;
+    return {
+      ...(old||{}),id:old?.id||newUuid(),folderId,name,description:'',listingTitle:'',buyPrice:cents(price)/100,fees:0,extraCosts:[],sellPrice:null,askingPrice:null,
+      photos:replace?(photo?[photo]:[]):(old.photos||[]),
+      photoKinds:replace?(photo?['purchase']:[]):(old.photoKinds||[]),
+      photoFocuses:replace?(photo?[photoFocus()]:[]):(old.photoFocuses||[]),
+      photoIds:replace?(photo?[null]:[]):(old.photoIds||[]),
+      photoFocusEdits:replace?{}:(old.photoFocusEdits||{}),
+      photoSyncIncomplete:replace?false:!!old?.photoSyncIncomplete,
+      createdAt:old?.createdAt||now,updatedAt:Math.max(now,(Number(old?.updatedAt)||0)+1),order:old?.order??topOrderForFolder(folderId),
+      pendingSync:replace||old?.pendingSync==='full'||old?.pendingSync===true?'full':'meta'
+    };
+  }
+
+  function showExpenseForm(id=null) {
+    const base=id?expenseItems().find(w=>w.id===id):null;
+    if(id&&!base)return toast('Cet achat n’existe plus.');
+    let photo=base?.photos?.[0]||null,photoChanged=false;
+    openSheet(`
+      <h2 class="sheet-title">${base?'Modifier l’achat':'Ajouter un achat'}</h2>
+      <form class="form" id="expenseForm">
+        <div class="field"><label for="expenseName">Nom du produit</label><input id="expenseName" required maxlength="200" value="${esc(base?.name||'')}" placeholder="Ex. Huile, brucelles, outils…"></div>
+        <div class="field"><label for="expensePrice">Prix d’achat (€)</label><input id="expensePrice" type="number" inputmode="decimal" min="0" step="0.01" required value="${esc(base?.buyPrice??'')}" placeholder="0,00"></div>
+        <div class="field"><label>Photo (facultative)</label>
+          <div id="expensePhotoPreview" class="expense-photo-preview"></div>
+          <input type="file" id="expensePhotoInput" accept="image/*" hidden>
+          <div class="expense-photo-actions"><button type="button" class="btn secondary" data-expense-photo>Choisir une photo</button><button type="button" class="text-btn" data-expense-remove-photo>Retirer</button></div>
+        </div>
+        <div class="form-actions"><button type="button" class="btn secondary" data-close>Annuler</button><button class="btn primary" type="submit">${base?'Enregistrer':'Ajouter'}</button></div>
+        ${base?'<button type="button" class="expense-delete" data-expense-delete>Supprimer cet achat</button>':''}
+      </form>`);
+    const q=s=>els.sheetContent.querySelector(s), form=q('#expenseForm');
+    const preview=()=>{
+      if(state.expensePreviewUrl)URL.revokeObjectURL(state.expensePreviewUrl);
+      state.expensePreviewUrl=photo instanceof Blob?URL.createObjectURL(photo):null;
+      q('#expensePhotoPreview').innerHTML=state.expensePreviewUrl?`<img src="${state.expensePreviewUrl}" alt="Photo du produit">`:'<span>Aucune photo</span>';
+      q('[data-expense-remove-photo]').hidden=!photo;
+      q('[data-expense-photo]').textContent=photo?'Changer la photo':'Choisir une photo';
+    };
+    q('[data-close]').addEventListener('click',closeSheet);
+    q('[data-expense-photo]').addEventListener('click',()=>q('#expensePhotoInput').click());
+    q('#expensePhotoInput').addEventListener('change',e=>{
+      const file=e.target.files?.[0];e.target.value='';
+      if(!file)return;
+      if(!file.type.startsWith('image/')&&!/\.(jpe?g|png|webp|gif|heic|heif|avif)$/i.test(file.name))return alert('Choisis un fichier image.');
+      if(file.size>35*1024*1024)return alert('La photo est trop volumineuse (35 Mo maximum).');
+      photo=file;photoChanged=true;preview();
+    });
+    q('[data-expense-remove-photo]').addEventListener('click',()=>{photo=null;photoChanged=true;preview();});
+    form.addEventListener('submit',async e=>{
+      e.preventDefault();
+      const name=q('#expenseName').value.trim(), price=num(q('#expensePrice').value);
+      if(!name||price===null||!Number.isFinite(price)||price<0)return alert('Renseigne le nom et un prix positif ou nul.');
+      if(state.expenseSaving||state.syncBusy||state.syncStatus==='syncing')return toast('Synchronisation en cours. Réessaie dans quelques instants.');
+      state.expenseSaving=true;
+      const submit=form.querySelector('button[type="submit"]');submit.disabled=true;
+      try{
+        const old=id?await WatchDB.get('watches',id):null;
+        if(id&&(!old||old.updatedAt!==base.updatedAt||old.folderId!==base.folderId))return alert('Cet achat a changé. Ferme et rouvre la fiche avant de le modifier.');
+        if(old?.photoSyncIncomplete&&photoChanged&&!confirm('La photo d’origine n’a pas été entièrement téléchargée. La remplacer quand même ?'))return;
+        const folder=old?await WatchDB.get('folders',old.folderId):await ensureExpenseFolder();
+        if(!isExpenseFolder(folder))return alert('Impossible de retrouver l’historique des achats.');
+        const record=buildExpenseRecord(old,folder.id,name,price,photo,photoChanged);
+        await WatchDB.put('watches',record);
+        await loadData();
+        closeSheet();render();toast(old?'Achat modifié':'Achat ajouté');
+      }catch(err){console.error(err);alert('Impossible d’enregistrer cet achat. Réessaie.');return;}
+      finally{state.expenseSaving=false;submit.disabled=false;}
+      if(FolioCloud.isSignedIn())syncNow({silent:true});
+    });
+    q('[data-expense-delete]')?.addEventListener('click',async ()=>{
+      if(state.expenseSaving||state.syncBusy||state.syncStatus==='syncing')return toast('Synchronisation en cours. Réessaie dans quelques instants.');
+      if(!confirm(`Supprimer l’achat « ${base.name} » ? Son montant sera retiré des frais divers.`))return;
+      state.expenseSaving=true;
+      try{
+        const current=await WatchDB.get('watches',id);
+        if(!current||current.updatedAt!==base.updatedAt||current.folderId!==base.folderId)return alert('Cet achat a changé. Ferme et rouvre la fiche.');
+        await enqueueDelete('delete-item',id);
+        await WatchDB.del('watches',id);
+        await loadData();
+        closeSheet();render();toast('Achat supprimé');
+      }catch(err){console.error(err);alert('Impossible de supprimer cet achat. Réessaie.');return;}
+      finally{state.expenseSaving=false;}
+      if(FolioCloud.isSignedIn())syncNow({silent:true});
+    });
+    preview();
+  }
+
   function showWatchForm(watchId=null) {
     const existing = watchId ? state.watches.find(x => x.id === watchId) : null;
     const targetFolder = existing
       ? state.folders.find(f => f.id === existing.folderId)
       : (state.view.type === 'folder' ? state.folders.find(f => f.id === state.view.id) : null);
 
+    if (state.view.type==='expenses' || isExpenseFolder(targetFolder)) return showExpenseForm(watchId);
     if (isRepairFolder(targetFolder)) return showRepairForm(watchId);
     return showStandardWatchForm(watchId);
   }
@@ -5199,7 +5358,7 @@
   }
 
   function showStandardWatchForm(watchId=null) {
-    if (!state.folders.length) { showNewFolder(); return; }
+    if (!watchFolders().length) { showNewFolder(); return; }
     const w = watchId ? state.watches.find(x => x.id === watchId) : null;
     state.editingWatchId = w?.id || null;
     state.draftPhotos = w?.photos ? [...w.photos] : [];
@@ -5211,7 +5370,7 @@
     state.draftPhotosDirty = false;
     state.draftBaseUpdatedAt = w?.updatedAt ?? null;
     state.draftBaseCosts=JSON.stringify(extraCostLines(w));
-    const folderId = w?.folderId || (state.view.type === 'folder' ? state.view.id : (stageFolder('repair') || state.folders[0]).id);
+    const folderId = w?.folderId || (state.view.type === 'folder' ? state.view.id : (stageFolder('repair') || watchFolders()[0]).id);
     state.draftBaseFolderId = w?.folderId || null;
     openSheet(`
       <h2 class="sheet-title">${w ? 'Modifier l’objet' : 'Ajouter un objet'}</h2>
@@ -5219,7 +5378,7 @@
         <div class="field"><label>Nom / modèle</label><input id="watchName" value="${esc(w?.name || '')}" placeholder="Ex. Seiko Lord Matic" required></div>
         <div class="field"><label>Titre de l’annonce</label><input id="listingTitle" value="${esc(w?.listingTitle ?? w?.name ?? '')}" placeholder="Ex. Seiko automatique vintage – cadran bleu"></div>
         <div class="field"><label>Prix demandé (€)</label><input id="askingPrice" inputmode="decimal" type="number" step="0.01" min="0" value="${w?.askingPrice ?? ''}" placeholder="Ex. 120"></div>
-        <div class="field"><label>Dossier</label><select id="watchFolder">${state.folders.filter(f => !isRepairFolder(f)).map(f=>`<option value="${f.id}" ${f.id===folderId?'selected':''}>${esc(f.name)}</option>`).join('')}</select></div>
+        <div class="field"><label>Dossier</label><select id="watchFolder">${watchFolders().filter(f => !isRepairFolder(f)).map(f=>`<option value="${f.id}" ${f.id===folderId?'selected':''}>${esc(f.name)}</option>`).join('')}</select></div>
         ${draftPhotoGalleryFields()}
         <div class="field"><label>Description</label><textarea id="watchDescription" placeholder="État, référence, calibre, mesures, notes…">${esc(w?.description || '')}</textarea></div>
         <div class="field"><label>Prix d'achat (€)</label><input id="buyPrice" inputmode="decimal" type="number" step="0.01" min="0" value="${w?.buyPrice ?? ''}"></div>
@@ -5500,6 +5659,7 @@
     const destinationFolderId = q('#watchFolder').value;
     const movedToAnotherFolder = !!old && old.folderId !== destinationFolderId;
     const destination=state.folders.find(f=>f.id===destinationFolderId);
+    if(!destination || isExpenseFolder(destination))return alert('Choisis un dossier de montres valide.');
     const stage=folderStage(destination);
     const sellPrice=num(q('#sellPrice').value);
     if (stage==='sold' && sellPrice===null) return alert('Renseigne le prix de vente réel pour classer cette montre dans Vendus.');
@@ -5667,7 +5827,8 @@
       const f=byId.get(w.folderId);
       const createdAt=Number(w.createdAt)||0;
       const date=createdAt?new Date(createdAt).toLocaleDateString('fr-FR'):'—';
-      return {id:w.id,folderId:w.folderId,folder:f?.name||'Sans dossier',name:w.name||'Sans nom',createdAt,date,
+      return {id:w.id,folderId:w.folderId,folder:isExpenseFolder(f)?'Frais divers':f?.name||'Sans dossier',name:w.name||'Sans nom',createdAt,date,
+        miscExpense:isExpenseFolder(f),
         included:folderIncludedInTotals(f),buy:num(w.buyPrice),fees:feeTotal(w),lines:extraCostLines(w),cost:totalCost(w),asking:num(w.askingPrice),sell:num(w.sellPrice),
         profit:watchProfit(w,f),status:watchFolderState(w,f).label,
         description:w.description||'',listingTitle:w.listingTitle||''};
@@ -5678,7 +5839,8 @@
     const included=rows.filter(r=>r.included);
     const sum=key=>included.reduce((n,r)=>n+cents(r[key]),0)/100;
     const cost=sum('cost'),sell=sum('sell');
-    return {cost,sell,fees:sum('fees'),buy:sum('buy'),profit:sum('profit'),misc:Number(misc)||0,treasury:(cents(sell)-cents(cost)-cents(misc))/100};
+    misc=(cents(misc)+rows.filter(r=>r.miscExpense).reduce((n,r)=>n+cents(r.buy),0))/100;
+    return {cost,sell,fees:sum('fees'),buy:sum('buy'),profit:sum('profit'),misc,treasury:(cents(sell)-cents(cost)-cents(misc))/100};
   }
 
   function exportWarnings(watches=state.watches) {
@@ -6132,7 +6294,7 @@
       !document.activeElement?.matches?.('input, textarea, select, [contenteditable="true"]') &&
       !state.syncBusy && state.syncStatus !== 'syncing' && !state.workshopSaving &&
       !state.folderDragActive && !state.folderOrderSaving &&
-      !state.folderAppearanceSaving && !state.themeSaving;
+      !state.folderAppearanceSaving && !state.themeSaving && !state.expenseSaving;
   }
 
   async function refreshFromBadge() {
