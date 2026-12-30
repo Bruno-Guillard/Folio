@@ -2766,3 +2766,9 @@ html[data-folder-images="hidden"] .theme-preview-folder>span {display:none}
 @media (hover:none) and (pointer:coarse) {
   .expense-photo-preview img+.expense-drop-hint {display:none}
 }
+
+/* Frais positifs ou négatifs : signe accessible même avec un clavier mobile sans tiret. */
+.extra-cost-hint {margin:2px 0 7px;font-size:11px;line-height:1.35;color:var(--muted)}
+.extra-cost-row {grid-template-columns:minmax(0,1fr) minmax(64px,86px) 28px 25px}
+.expense-sign {display:grid;place-items:center;min-width:0;width:28px;height:34px;padding:0;border:1px solid var(--line);border-radius:5px;color:var(--text);background:var(--surface-2);font-size:17px;font-weight:650;cursor:pointer}
+.expense-sign:focus-visible {outline:2px solid var(--accent);outline-offset:1px}

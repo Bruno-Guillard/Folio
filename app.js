@@ -5257,16 +5257,24 @@
   }
 
   function extraCostRowHtml(line={},i=0) {
-    const negative=Number(line.amount)<0;
     return `<div class="extra-cost-row" data-extra-cost>
-      <input type="text" data-cost-label aria-label="Motif du frais" placeholder="Ex. Bracelet, verre, barillet…" value="${esc(line.label||'')}">
-      <input type="number" step="0.01" ${negative?'':'min="0"'} inputmode="decimal" data-cost-amount aria-label="Montant en euros" placeholder="0 €" value="${esc(line.amount??'')}">
+      <input type="text" data-cost-label aria-label="Motif du frais" placeholder="Ex. Bracelet, pièce récupérée…" value="${esc(line.label||'')}">
+      <input type="number" step="0.01" inputmode="decimal" data-cost-amount aria-label="Montant en euros, positif ou négatif" placeholder="0 €" value="${esc(line.amount??'')}">
+      <button type="button" class="expense-sign" data-toggle-cost-sign aria-label="Inverser le signe du montant" title="Inverser le signe du montant">±</button>
       <button type="button" class="expense-remove" data-remove-cost aria-label="Supprimer ce frais">×</button>
     </div>`;
+  }
+  // An explicit sign button also works with mobile keyboards that omit the minus key.
+  function toggleExtraCostSign(input) {
+    const raw=String(input.value??'').trim();
+    const value=num(raw);
+    if(value===null||!Number.isFinite(value)){input.value='-0';input.focus();return;}
+    input.value=value===0?(raw.startsWith('-')?'0':'-0'):String(-value);
   }
   function extraCostsFields(w) {
     return `<section class="extra-cost-fields" aria-label="Frais supplémentaires">
       <div class="extra-cost-head"><strong>Frais supplémentaires</strong><button type="button" class="text-btn" data-add-cost>＋ Ajouter un frais</button></div>
+      <p class="extra-cost-hint">Montant négatif (±) : pièce récupérée, remboursement ou autre crédit.</p>
       <div class="extra-cost-list" data-extra-cost-list>${extraCostLines(w).map(extraCostRowHtml).join('')}</div>
       <div class="extra-cost-total"><span>Total des frais</span><strong data-extra-cost-total>0 €</strong></div>
       <div class="extra-cost-total total"><span>Coût total</span><strong data-full-cost>0 €</strong></div>
@@ -5279,7 +5287,7 @@
       const input=row.querySelector('[data-cost-amount]');
       const value=num(input.value);
       if(!label && value===null)continue;
-      if(value===null || !Number.isFinite(value) || (value<0 && input.min==='0') || (!label && validate)){
+      if(value===null || !Number.isFinite(value) || (!label && validate)){
         if(validate){alert('Indique le motif et un montant valide pour chaque frais, ou supprime la ligne vide.');(label?input:row.querySelector('[data-cost-label]')).focus();return null;}
         continue;
       }
@@ -5295,7 +5303,13 @@
       update();
     });
     list.addEventListener('input',update);
-    list.addEventListener('click',e=>{const btn=e.target.closest('[data-remove-cost]');if(!btn)return;btn.closest('[data-extra-cost]').remove();update();});
+    list.addEventListener('click',e=>{
+      const sign=e.target.closest('[data-toggle-cost-sign]');
+      if(sign){toggleExtraCostSign(sign.closest('[data-extra-cost]').querySelector('[data-cost-amount]'));update();return;}
+      const btn=e.target.closest('[data-remove-cost]');
+      if(!btn)return;
+      btn.closest('[data-extra-cost]').remove();update();
+    });
   }
   function updateExtraCostTotals(root,base) {
     const fees=sumExtraCosts(readExtraCosts(root));
