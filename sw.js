@@ -1,13 +1,15 @@
-const CACHE = 'folio-v6-76-negative-fees';
+const CACHE = 'folio-v6-77-messages';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=6.76',
+  './styles.css?v=6.77',
   './assets/snow-crystal.webp?v=2',
   './assets/saira-expanded-bold-italic.woff',
   './db.js?v=6.47',
-  './cloud.js?v=6.50',
-  './app.js?v=6.76',
+  './cloud.js?v=6.77',
+  './chat-ui.js?v=1',
+  './messages.js?v=1',
+  './app.js?v=6.77',
   './folio-export.js?v=3',
   './seiko-calibres.js?v=1',
   './calibre-explorer.js?v=1',

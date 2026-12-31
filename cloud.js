@@ -456,7 +456,8 @@ const FolioCloud = (() => {
     fetchLibrary,
     appendWorkshopEvents,
     downloadPhoto,
-    getPhotoRowsForItem
+    getPhotoRowsForItem,
+    chat: (action, args = {}) => jsonRequest('/rest/v1/rpc/showcase_chat_owner_v1', {method:'POST',cache:'no-store',body:JSON.stringify({...args,p_action:action})})
   };
 })();
 

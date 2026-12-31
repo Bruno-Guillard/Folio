@@ -1,0 +1,13 @@
+const fs=require('node:fs'),assert=require('node:assert/strict');
+const app=fs.readFileSync(__dirname+'/../app.js','utf8'),cloud=fs.readFileSync(__dirname+'/../cloud.js','utf8'),ui=fs.readFileSync(__dirname+'/../messages.js','utf8'),sql=fs.readFileSync(__dirname+'/../sql/showcase_messaging_v1.sql','utf8');
+assert.match(app,/data-action="open-messages"/);
+assert.match(app,/'message-thread':'messages'/);
+assert.match(app,/state\.view\.type === 'message-thread'[\s\S]*?setView\('messages'\)/);
+assert.match(cloud,/jsonRequest\('\/rest\/v1\/rpc\/showcase_chat_owner_v1'/);
+assert.match(ui,/rpc\('send'/);assert.match(ui,/rpc\('archive'/);assert.match(ui,/UI\.count\(rows\)/);
+assert.match(sql,/alter table showcase_chat_private\.conversations enable row level security/);
+assert.match(sql,/owner_user_id=v_owner/);assert.match(sql,/c\.guest_hash=v_hash/);
+assert.match(sql,/grant execute on function public\.showcase_chat_owner_v1\(text,uuid,text,uuid,boolean\) to authenticated/);
+assert.match(sql,/grant execute on function public\.showcase_chat_guest_v1\(text,text,uuid,uuid,text,text,uuid\) to anon/);
+assert.match(sql,/watch_title/);assert.doesNotMatch(sql,/user_metadata/);
+console.log('OK : accès Folio authentifié, navigation, réception, archive et isolation des conversations.');

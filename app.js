@@ -2002,6 +2002,8 @@
       await FolioCloud.signOut();
       closeSheet();
       setSyncStatus('local');
+      if (['messages','message-thread'].includes(state.view.type)) setView('home');
+      globalThis.FolioMessages?.poll();
       toast('Synchronisation déconnectée');
     });
   }
@@ -2303,11 +2305,11 @@
   const BROWSER_NAV_KEY='folio-navigation-v1';
   const browserNav={session:null,pending:false};
   function viewDepth(view) {
-    return ['watch','brand','study','history-era'].includes(view?.type) ? 2 : view?.type && view.type!=='home' ? 1 : 0;
+    return ['watch','brand','study','history-era','message-thread'].includes(view?.type) ? 2 : view?.type && view.type!=='home' ? 1 : 0;
   }
   function parentView(view) {
     if(view.type==='watch') return {type:'folder',id:state.watches.find(w=>w.id===view.id)?.folderId||null};
-    const parent={brand:'brands',study:'studies','history-era':'history'}[view.type];
+    const parent={brand:'brands',study:'studies','history-era':'history','message-thread':'messages'}[view.type];
     return {type:parent||'home',id:null};
   }
   function navEntry(view) {
@@ -2420,6 +2422,12 @@
     els.backBtn.classList.toggle('hidden', type === 'home');
     els.fab.classList.remove('hidden');
 
+    if (type === 'messages' || type === 'message-thread') {
+      els.subtitle.textContent='Messagerie Showcase';
+      els.fab.classList.add('hidden');
+      return globalThis.FolioMessages.render({root:els.main,id:type==='message-thread'?id:null,openThread:threadId=>setView('message-thread',threadId),back:()=>setView('messages'),login:showLoginSheet});
+    }
+    globalThis.FolioMessages?.clear();
     if (type === 'home') return renderHome();
     if (type === 'folder') return renderFolder(id);
     if (type === 'expenses') return renderMiscExpenses();
@@ -2603,6 +2611,7 @@
     els.fab.classList.add('hidden');
     const t = totals(watchesIncludedInGeneralTotals());
     let html = homeSummaryHtml(t);
+    html += `<button type="button" class="chat-entry" data-action="open-messages"><strong>Messages Showcase</strong><span id="folioUnread" class="chat-badge" hidden></span><span class="chat-entry-arrow" aria-hidden="true">›</span></button>`;
     html += `<div class="section-head home-folders-head"><div class="home-folder-actions"><button type="button" class="text-btn" data-action="new-folder" aria-label="Nouveau dossier">＋ Dossier</button><button type="button" class="text-btn home-add-watch" data-action="new-watch" aria-label="Ajouter une montre">＋ Montre</button></div></div>`;
 
     if (!folders.length) {
@@ -2655,6 +2664,7 @@
     els.main.innerHTML = html;
     bindCommon();
     bindFolderSorting();
+    globalThis.FolioMessages?.poll();
   }
 
 
@@ -4851,6 +4861,7 @@
     });
     document.querySelectorAll('[data-action="new-folder"]').forEach(el => el.addEventListener('click', showNewFolder));
     document.querySelectorAll('[data-action="new-watch"]').forEach(el => el.addEventListener('click',()=>showWatchForm()));
+    document.querySelectorAll('[data-action="open-messages"]').forEach(el => el.addEventListener('click', () => setView('messages')));
     document.querySelectorAll('[data-action="open-brands"]').forEach(el => el.addEventListener('click', () => setView('brands')));
     document.querySelectorAll('[data-brand-key]').forEach(el => el.addEventListener('click', () => setView('brand', el.dataset.brandKey)));
     document.querySelectorAll('[data-action="open-studies"]').forEach(el => el.addEventListener('click', () => setView('studies')));
@@ -6282,6 +6293,8 @@
       setView('studies');
     } else if (state.view.type === 'studies') {
       setView('home');
+    } else if (state.view.type === 'message-thread') {
+      setView('messages');
     } else if (state.view.type === 'history-era') {
       setView('history');
     } else if (state.view.type!=='home') setView('home');
