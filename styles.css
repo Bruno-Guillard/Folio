@@ -2806,3 +2806,12 @@ html[data-folder-images="hidden"] .theme-preview-folder>span {display:none}
 .chat-field input,.chat-field textarea {width:100%;min-width:0;padding:10px 11px;background:var(--chat-paper);border:1px solid var(--line);border-radius:6px;color:var(--chat-text);font:inherit;font-size:16px;font-weight:400;line-height:1.35;resize:vertical}
 .chat-field input:focus,.chat-field textarea:focus {outline:2px solid var(--chat-accent);outline-offset:-1px}
 .chat-error {color:var(--loss,#b33e38);font-size:12px;line-height:1.4;margin:0;overflow-wrap:anywhere}.chat-error:empty {display:none}.chat-error-box {display:grid;gap:10px}
+
+/* Carnet d’atelier repliable, synthèse toujours visible */
+.atelier-history-toggle{display:flex;align-items:center;gap:10px;cursor:pointer;list-style:none;min-height:36px;color:var(--text);border-radius:8px;}
+.atelier-history-toggle::-webkit-details-marker{display:none;}
+.atelier-history-title{font-size:18px;font-weight:750;flex:1;min-width:0;}
+.atelier-history-chevron{width:9px;height:9px;border-right:1.75px solid currentColor;border-bottom:1.75px solid currentColor;transform:rotate(45deg);margin:0 4px 5px 2px;flex-shrink:0;}
+.atelier-history[open] .atelier-history-chevron{transform:rotate(225deg);margin-bottom:-4px;}
+.atelier-history-body{padding-top:16px;}
+.atelier-history-toggle:focus-visible{outline:2px solid currentColor;outline-offset:3px;}
