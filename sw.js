@@ -1,4 +1,4 @@
-const CACHE = 'folio-v6-77-messages';
+const CACHE = 'folio-v6-78-workshop-summary';
 const ASSETS = [
   './',
   './index.html',
@@ -9,7 +9,7 @@ const ASSETS = [
   './cloud.js?v=6.77',
   './chat-ui.js?v=1',
   './messages.js?v=1',
-  './app.js?v=6.77',
+  './app.js?v=6.78',
   './folio-export.js?v=3',
   './seiko-calibres.js?v=1',
   './calibre-explorer.js?v=1',
