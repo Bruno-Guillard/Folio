@@ -4514,8 +4514,71 @@
     return blocks.length ? '<div class="atelier-measures">'+blocks.join('')+'</div>' : '';
   }
 
+  const isWorkshopSummaryOnly = e => typeof e.measurements?.completed_work_summary === 'string' &&
+    !e.notes && !e.status && !Object.keys(e.measurements).some(k=>k!=='completed_work_summary');
+
+  function workshopCurrent(w) {
+    const events=workshopEvents(w);
+    const latest=new Map();
+    let summary='', summaryAt=null, lastPositionAt=0;
+    for(const e of events) {
+      const m=e.measurements||{};
+      if(typeof m.completed_work_summary==='string'){summary=m.completed_work_summary;summaryAt=e.occurredAt;}
+      for(const [pos,v] of Object.entries(m.positions||{})){
+        if(!v || !['rate','amplitude','beat_error'].some(k=>Number.isFinite(v[k]))) continue;
+        latest.set(pos,{values:v,date:e.occurredAt,phase:e.phase,angle:Number.isFinite(m.lift_angle)?m.lift_angle:null});
+        if(pos!=='Position non précisée')lastPositionAt=Math.max(lastPositionAt,Date.parse(e.occurredAt)||0);
+      }
+    }
+    const unknown=latest.get('Position non précisée');
+    if(unknown && (Date.parse(unknown.date)||0)<lastPositionAt)latest.delete('Position non précisée');
+    return {latest,summary,summaryAt};
+  }
+
+  function workshopCurrentHtml(w) {
+    const {latest,summary}=workshopCurrent(w);
+    const order=['CH','CB','Couronne haut','Couronne bas','Couronne gauche','Couronne droite','Position non précisée'];
+    const measures=[...latest.entries()].sort((a,b)=>(order.indexOf(a[0])+1||99)-(order.indexOf(b[0])+1||99));
+    return '<div class="atelier-current" style="border-top:1px solid var(--line);margin-top:20px;padding-top:16px"><div class="atelier-heading"><h2>État actuel</h2><button type="button" class="text-btn" data-action="workshop-summary">Modifier</button></div>'+
+      '<h3 style="font-size:13px;margin:0 0 6px">Derniers relevés timegrapher</h3>'+
+      (measures.length?'<div class="atelier-measures">'+measures.map(([pos,m])=>{
+        const v=m.values; const bits=[];
+        if(Number.isFinite(v.rate))bits.push((v.rate>0?'+':'')+v.rate+' s/j');
+        if(Number.isFinite(v.amplitude))bits.push(v.amplitude+'°');
+        if(Number.isFinite(v.beat_error))bits.push(v.beat_error.toLocaleString('fr-FR')+' ms BE');
+        return '<div class="atelier-measure"><span>'+esc(pos)+'</span><strong>'+esc(bits.join(' · '))+'</strong><span>'+esc(atelierDate(m.date))+(m.phase==='reception'?' · Réception':'')+(m.angle!==null?' · LA '+esc(m.angle)+'°':'')+'</span></div>';
+      }).join('')+'</div><p class="atelier-event-meta">Derniers relevés disponibles par position, pas nécessairement réalisés après les derniers travaux.</p>':'<div class="atelier-empty">Aucun relevé chiffré enregistré.</div>')+
+      '<h3 style="font-size:13px;margin:16px 0 6px">Nettoyages et réparations effectués</h3>'+
+      (summary.trim()?'<div class="atelier-notes">'+esc(summary)+'</div>':'<div class="atelier-empty">Aucun travail confirmé dans la synthèse.</div>')+'</div>';
+  }
+
+  function showWorkshopSummaryForm(watchId) {
+    const w=state.watches.find(x=>x.id===watchId);
+    if(!w)return;
+    const {summary}=workshopCurrent(w);
+    openSheet('<h2 class="sheet-title">État actuel</h2><form id="workshopSummaryForm" class="form"><div class="field"><label for="workshopSummaryText">Travaux réellement effectués (synthèse cumulée)</label><textarea id="workshopSummaryText" placeholder="Nettoyage, huilage, réglages et pièces effectivement remplacées…">'+esc(summary)+'</textarea></div><div class="login-note">Les derniers relevés timegrapher sont récupérés automatiquement du carnet. Ne noter ici aucun essai infructueux ni intervention envisagée.</div><div class="form-actions"><button type="button" class="btn secondary" data-close>Annuler</button><button type="submit" class="btn primary">Enregistrer</button></div></form>');
+    const q=s=>els.sheetContent.querySelector(s);
+    q('[data-close]').addEventListener('click',closeSheet);
+    q('#workshopSummaryForm').addEventListener('submit',async e=>{
+      e.preventDefault();
+      if(state.syncBusy||state.workshopSaving)return alert('Synchronisation en cours. Réessaie dans quelques instants.');
+      state.workshopSaving=true;
+      try{
+        const current=await WatchDB.get('watches',watchId);
+        if(!current)return alert('Cette fiche n’est plus disponible.');
+        const value=q('#workshopSummaryText').value.trim();
+        const iso=new Date().toISOString();
+        const event={id:newUuid(),phase:'intervention',status:null,notes:'',measurements:{completed_work_summary:value},occurredAt:iso,createdAt:iso,source:'manual',pending:true};
+        await WatchDB.put('watches',{...current,workshopEvents:[...workshopEvents(current),event]});
+        await loadData();closeSheet();render();toast('État actuel enregistré');
+      }catch(err){console.error(err);alert('Impossible d’enregistrer la synthèse.');return;}
+      finally{state.workshopSaving=false;}
+      if(FolioCloud.isSignedIn())syncNow({silent:true});
+    });
+  }
+
   function workshopHtml(w) {
-    const events = workshopEvents(w);
+    const events = workshopEvents(w).filter(e=>!isWorkshopSummaryOnly(e));
     const sections = Object.entries(WORKSHOP_PHASES).map(([phase,label]) => {
       const entries = events.filter(e=>e.phase===phase);
       if (!entries.length && phase==='status') return '';
@@ -4528,7 +4591,7 @@
       }).join('') : '<div class="atelier-empty">À renseigner</div>') + '</div>';
     }).join('');
     return '<section class="atelier-section"><div class="atelier-heading"><h2>Carnet d’atelier</h2>'+workshopBadge(w)+'</div>'+
-      '<div class="atelier-timeline">'+sections+'</div><button class="btn secondary atelier-add" data-action="workshop-add">＋ Ajouter un suivi</button></section>';
+      '<div class="atelier-timeline">'+sections+'</div><button class="btn secondary atelier-add" data-action="workshop-add">＋ Ajouter un suivi</button>'+workshopCurrentHtml(w)+'</section>';
   }
 
   function showWorkshopForm(watchId) {
@@ -4545,6 +4608,7 @@
       '<div class="login-note">L’état affiché sur la fiche suit son dossier. Ce suivi conserve le constat technique dans le journal. La validation « Prête à vendre » déplace une montre de À réparer vers À vendre. Un nouveau problème peut la ramener à l’atelier.</div>'+
       '<div class="field"><label>Date et heure</label><input id="atelierDate" type="datetime-local" value="'+localNow+'" required></div>'+
       '<div class="field"><label>Constat, travaux ou contrôles</label><textarea id="atelierNotes" placeholder="Problème observé, travail effectué, résultat des essais…"></textarea></div>'+
+      '<div class="field"><label for="atelierCompletedWork">Synthèse des travaux effectués (cumulée)</label><textarea id="atelierCompletedWork" placeholder="Uniquement les travaux réellement effectués…">'+esc(workshopCurrent(w).summary)+'</textarea></div>'+
       '<details class="atelier-details" open><summary>Mesures timegrapher</summary>'+positionFields+'</details>'+
       '<div class="money-grid">'+numberField('atelierLA','Angle de levée (°)',0,90)+numberField('atelierRdm','Réserve de marche (h)',0,1000)+'</div>'+
       '<div class="form-actions"><button type="button" class="btn secondary" data-close>Annuler</button><button type="submit" class="btn primary">Ajouter au journal</button></div></form>');
@@ -4558,6 +4622,8 @@
       if (!Number.isFinite(occurredAt.getTime())) return alert('Indique une date valable.');
       const notes = q('#atelierNotes').value.trim();
       const measurements = {};
+      const completedWork=q('#atelierCompletedWork').value.trim();
+      if(completedWork!==workshopCurrent(w).summary)measurements.completed_work_summary=completedWork;
       const values = {};
       for (let i=0;i<positions.length;i++) {
         const v={};
@@ -4871,6 +4937,7 @@
     document.querySelectorAll('[data-action="open-history"]').forEach(el => el.addEventListener('click', () => setView('history')));
     document.querySelectorAll('[data-action="folder-menu"]').forEach(el => el.addEventListener('click', showFolderMenu));
     document.querySelectorAll('[data-action="workshop-add"]').forEach(el => el.addEventListener('click', () => showWorkshopForm(state.view.id)));
+    document.querySelectorAll('[data-action="workshop-summary"]').forEach(el=>el.addEventListener('click',()=>showWorkshopSummaryForm(state.view.id)));
     document.querySelectorAll('[data-action="mark-repaired"], [data-action="mark-listed"], [data-action="mark-sold"]').forEach(el => el.addEventListener('click', () => showCommercialMove(state.view.id,el.dataset.action)));
     document.querySelectorAll('[data-action="edit-watch"]').forEach(el => el.addEventListener('click', () => showWatchForm(state.view.id)));
     document.querySelectorAll('[data-action="delete-watch"]').forEach(el => el.addEventListener('click', deleteCurrentWatch));
