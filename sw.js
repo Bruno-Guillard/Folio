@@ -1,15 +1,15 @@
-const CACHE = 'folio-v6-78-workshop-summary';
+const CACHE = 'folio-v6-79-collapsible-workshop';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=6.77',
+  './styles.css?v=6.79',
   './assets/snow-crystal.webp?v=2',
   './assets/saira-expanded-bold-italic.woff',
   './db.js?v=6.47',
   './cloud.js?v=6.77',
   './chat-ui.js?v=1',
   './messages.js?v=1',
-  './app.js?v=6.78',
+  './app.js?v=6.79',
   './folio-export.js?v=3',
   './seiko-calibres.js?v=1',
   './calibre-explorer.js?v=1',
