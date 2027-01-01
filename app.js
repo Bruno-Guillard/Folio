@@ -28,6 +28,7 @@
     draftFocusDirty: false,
     draftFocusTouched: new Set(),
     detailPhotoIndex: null,
+    workshopExpanded: false,
     watchReturnAnchor: null,
     draftPhotosDirty: false,
     draftBaseUpdatedAt: null,
@@ -2396,7 +2397,7 @@
     if(type==='watch' && state.view.type==='folder') rememberWatchReturn(id);
     else if(type!=='watch' || state.view.type!=='watch' || state.view.id!==id) state.watchReturnAnchor=null;
     closeSheet();
-    if(type!=='watch' || state.view.type!=='watch' || state.view.id!==id) state.detailPhotoIndex=null;
+    if(type!=='watch' || state.view.type!=='watch' || state.view.id!==id) { state.detailPhotoIndex=null; state.workshopExpanded=false; }
     state.view = { type, id };
     render();
     if(state.view.type!==type || state.view.id!==id)return;
@@ -4590,8 +4591,8 @@
           atelierMeasurementsHtml(e.measurements || {})+'</article>';
       }).join('') : '<div class="atelier-empty">À renseigner</div>') + '</div>';
     }).join('');
-    return '<section class="atelier-section"><div class="atelier-heading"><h2>Carnet d’atelier</h2>'+workshopBadge(w)+'</div>'+
-      '<div class="atelier-timeline">'+sections+'</div><button class="btn secondary atelier-add" data-action="workshop-add">＋ Ajouter un suivi</button>'+workshopCurrentHtml(w)+'</section>';
+    return '<section class="atelier-section"><details class="atelier-history"'+(state.workshopExpanded?' open':'')+'><summary class="atelier-history-toggle"><span class="atelier-history-title">Carnet d’atelier</span>'+workshopBadge(w)+'<span class="atelier-history-chevron" aria-hidden="true"></span></summary>'+
+      '<div class="atelier-history-body"><div class="atelier-timeline">'+sections+'</div><button class="btn secondary atelier-add" data-action="workshop-add">＋ Ajouter un suivi</button></div></details>'+workshopCurrentHtml(w)+'</section>';
   }
 
   function showWorkshopForm(watchId) {
@@ -4867,6 +4868,8 @@
       </div>`;
     if (!repair) html += commercialActions(w,folder);
     els.main.innerHTML = html;
+    const history=els.main.querySelector('.atelier-history');
+    if(history)history.addEventListener('toggle',()=>{if(history.isConnected&&state.view.type==='watch'&&state.view.id===watchId)state.workshopExpanded=history.open;});
     if (!repair) {
       const photos=orderedWatchPhotos(w,folder);
       const hero=els.main.querySelector('#heroPhoto');
